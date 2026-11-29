@@ -1,4 +1,6 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isFastModeModel, rewriteFastModeProviderRequest } from "./core.ts";
 
 const ENTRY_TYPE = "fast-mode-state";
@@ -43,7 +45,10 @@ export default function registerFastMode(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx) => {
     const restored = savedState(ctx);
-    enabled = restored ?? false;
+    // Create fast-mode.enabled in the Pi agent directory (normally ~/.pi/agent)
+    // to default to Fast. Remove it to default off. Saved /fast choices take
+    // precedence; priority tier can increase quota usage or cost.
+    enabled = restored ?? existsSync(join(getAgentDir(), "fast-mode.enabled"));
     syncEnvironment();
     updateStatus(ctx);
   });
