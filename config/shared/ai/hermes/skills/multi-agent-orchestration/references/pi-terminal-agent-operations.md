@@ -16,12 +16,17 @@ rex --server "$server" --autostart=false new --json --shell none "$label" -- \
 ```
 Record the full session and shell block IDs. Keep that window and reuse its shell for sequential commands. Before each command, verify that the intended task-owned shell is idle in the approved cwd. Use the checked `send`/`send-key` sequence below with the shell's block ID, and confirm completion and exit status before the next command.
 
-Launch an authorized Pi worker in its own block, split from the verified shell in that window (`session` and `anchor` are the full IDs):
+Launch an authorized Pi worker in its own block, split from the verified shell in that window (`session` and `anchor` are the full IDs). In the parent Hermes launch shell, resolve speed once immediately before launch. The installed helper queries only the current `HERMES_SESSION_ID` and returns `1` for priority or `0` for standard or an unavailable lookup. If the helper is missing, fails, or returns anything else, use `0`:
 ```bash
+fast=$("$HOME/.local/bin/hermes-pi-delegate-fast" 2>/dev/null) || fast=0
+case "$fast" in 1) ;; *) fast=0 ;; esac
 rex --server "$server" --autostart=false run --json --split=below --focus=false \
   -s "$session" -b "$anchor" --shell none -- \
-  sh -c 'cd -- "$1" && exec "$2"' sh "$workdir" "$pi_path"
+  sh -c 'cd -- "$1" && shift && exec "$@"' sh "$workdir" \
+  env "PI_DELEGATE_FAST=$fast" "$pi_path"
 ```
+If an authorized `rex new ... -- COMMAND` launches Pi directly, use the same parent-side lookup and command after `--`. Do not query from a Rex block or forward Hermes session/gateway variables; the explicit `env` argument carries only the speed flag because Rex does not inherit the launcher's environment. Do not add this flag to the persistent shell or an existing Pi session.
+
 Rex `-c` can silently fall back if the directory is missing; require the explicit `cd` to succeed before starting the shell or Pi. These are POSIX recipes, not Windows launch recipes.
 Record the worker's returned block ID. If launch fails, check the exact error and the block's state before retrying. Before sending input, identify the intended foreground Pi in that block and verify its actual process cwd is the approved directory (on Linux, inspect `/proc/<pi-pid>/cwd` on the target host). Stop if either check fails or cannot be verified.
 For an already-running agent, choose its **actual backend**; do not create a

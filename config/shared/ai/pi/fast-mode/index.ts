@@ -21,6 +21,8 @@ function savedState(ctx: ExtensionContext): boolean | undefined {
 }
 
 export default function registerFastMode(pi: ExtensionAPI): void {
+  const launchPreference = process.env.PI_DELEGATE_FAST;
+  const inherited = launchPreference === "1" ? true : launchPreference === "0" ? false : undefined;
   let enabled = false;
 
   const syncEnvironment = () => {
@@ -45,10 +47,8 @@ export default function registerFastMode(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx) => {
     const restored = savedState(ctx);
-    // Create fast-mode.enabled in the Pi agent directory (normally ~/.pi/agent)
-    // to default to Fast. Remove it to default off. Saved /fast choices take
-    // precedence; priority tier can increase quota usage or cost.
-    enabled = restored ?? existsSync(join(getAgentDir(), "fast-mode.enabled"));
+    // Saved /fast choices take precedence over the launch preference and local default.
+    enabled = restored ?? inherited ?? existsSync(join(getAgentDir(), "fast-mode.enabled"));
     syncEnvironment();
     updateStatus(ctx);
   });

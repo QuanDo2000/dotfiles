@@ -237,6 +237,11 @@ in
     };
     ".pi/agent/AGENTS.md" = forceSource ./shared/ai/AGENTS.md;
     ".hermes/SOUL.md" = forceSource hermesSoul;
+    ".local/bin/hermes-pi-delegate-fast".source = lib.getExe (pkgs.writeShellApplication {
+      name = "hermes-pi-delegate-fast";
+      runtimeInputs = [ pkgs.coreutils ];
+      text = builtins.readFile ./shared/ai/hermes/pi-delegate-fast.sh;
+    });
     # Hermes adaptations stay separate from the shared Codex/Pi skills.
     # Refuse unmanaged collisions; back up existing local directories first.
     ".hermes/skills/autonomous-ai-agents/multi-agent-orchestration".source = ./shared/ai/hermes/skills/multi-agent-orchestration;
