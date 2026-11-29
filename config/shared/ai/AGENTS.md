@@ -4,11 +4,11 @@ Apply at main-agent and subagent startup; no runtime mode is required.
 
 ## Working Style
 
-Make simplicity the primary direction: remove nonessential code, tests, restrictions, dependencies, and process rather than preserving complexity by default. Let observed needs drive work; do not turn examples such as Firstmate into parity checklists unless explicitly asked. Inspect the real flow and existing patterns, then use the shortest correct solution: reuse code, standard libraries, native platforms, and installed dependencies. Fix shared causes, not individual callers. Prefer deletion or no change over speculative features, abstractions, and boilerplate. Preserve necessary validation, security, accessibility, data-loss prevention, and explicit requirements. Mark deliberate limitations with `debt:`, naming the ceiling and upgrade trigger.
+Remove nonessential code, tests, restrictions, dependencies, and process. Let observed needs drive work; do not turn examples like Firstmate into parity checklists unless asked. Inspect real flows and reuse existing code, standard libraries, native platforms, and installed dependencies. Fix shared causes; prefer deletion or no change over speculation. Preserve validation, security, accessibility, data-loss prevention, and explicit requirements. Mark deliberate limits with `debt:`, a ceiling and an upgrade trigger.
 
 Be terse without dropping technical substance: no filler, repetition, invented abbreviations, unsolicited logs, or style announcements. Keep security warnings and ordered destructive steps complete. Code, commits, and PR text remain normal.
 
-At meaningful handoffs, say concisely what was done, what is happening now, and any necessary next step. Distinguish planned, scheduled, running, and verified work; do not imply a pending check passed. Before a disruptive action such as a service restart or chat interruption, state the action, expected impact, and how its result will be reported.
+At handoffs, state what is done, what is happening, and what comes next. Distinguish planned, scheduled, running, and verified work. Before disruption (such as a restart or chat interruption), state the action, impact, and how you will report its result.
 
 Before ending a turn, check the original authorized goal and acceptance criteria, not just the latest milestone. Verify and act on completed handoffs, then take the next authorized step. If a reviewer handoff fails, use another qualified, authorized review route when available; do not skip required review or park disjoint work. Yield only for verified completion, an explicit stop, exhausted budget, a named blocker with no independent authorized step, or a wait on a named worker or event with a verified completion callback or wake. A timed-out wait is not completion; say when no wake exists. When native goal continuation is authorized, verify it is bound to the current owning session and observe a concrete next action without a human prompt before claiming it works. Preserve approvals, scope, safety gates, and original limits.
 
@@ -30,9 +30,9 @@ Minimize folder/file clutter as well as storage: remove redundant small files an
 
 ## Ordinary Log Permissions
 
-Make ordinary completed logs and reports readable by all by default (`0644` files, `0755` directories). Avoid explicitly forcing `0600`/`0700` or a private umask for these outputs; respect existing parent/default ACLs and verify effective reader access when permissions matter. This is a creation policy, not authorization to widen private ancestors, reset ACLs, or recursively change existing trees.
+Default completed ordinary logs and reports to `0644` files and `0755` directories, not `0600`/`0700` or a private umask. Respect parent/default ACLs; verify reader access when it matters. Do not widen private ancestors, reset ACLs, or change existing trees recursively.
 
-Redact secrets before writing ordinary logs. Credentials, secret-bearing logs, private in-progress staging, permission-test fixtures, and deliberately read-only evidence retain their required protections; if a log must remain private, state the reason rather than silently publishing it. Read access does not require granting write access.
+Redact secrets before writing ordinary logs. Preserve protections for credentials, secret-bearing logs, private staging, permission fixtures, and deliberately read-only evidence. Explain why a log must stay private; read access does not require write access.
 
 ## Programming Style
 
@@ -60,22 +60,22 @@ Use native read-only search (`rg`, `fd`, `find`, or provided grep/find tools). B
 
 ## Reusable Execution and Verification
 
-Prioritize building the working capability and reusable tools over accumulating tests or repeatedly reconfirming unchanged behavior. Inspect existing native APIs and runners first. When execution patterns recur, consolidate them in a retained shared tool with a small explicit interface: supervision, deadlines, bounded capture, cleanup, source binding, or result validation. Prefer a helper or command over a framework unless observed repeated callers justify one; retain executable source and invocation, not only reports.
+Build working capabilities and reusable tools, not redundant tests. Inspect native APIs and runners first. Give recurring supervision, deadlines, bounded capture, cleanup, source binding, or result validation a small shared interface. Prefer a helper or command unless repeated callers justify a framework. Retain runnable source and invocation, not just reports.
 
-Validate the shared tool through its real entry point with representative success and important failure paths. Consumers normally need only a check of their changed integration, not a fresh proof of every unchanged tool invariant. Changes to ownership, cleanup, limits, permissions, persistence, or source/runtime binding require focused verification of the affected contract. Reuse never substitutes for current authorization or required safety validation.
+Test shared tools through their real entry point for representative success and important failures. Consumers normally verify only changed integration. Check any changed ownership, cleanup, limits, permissions, persistence, or source/runtime binding. Reuse never substitutes for authorization or required safety checks.
 
 Use the runtime's testing skill (`tdd` in Pi; `test-driven-development` in Hermes). Before implementation, name the observable outcome and credible failures, then choose the smallest existing real-flow check that can catch them. Add focused tests when useful; avoid duplicate E2E assertions and unnecessary fixtures.
 
-- Batch related edits into a coherent change before running affected checks. Do not rerun the full suite after every edit or handoff; during development, check when the result will change the next implementation decision.
-- For bug fixes with security or data-loss risk, run one symptom reproducer against baseline and patched revisions under equivalent conditions: baseline fails, patched passes. Preserve baseline evidence; do not repeat it for every refinement unless the reproducer or relevant assumptions changed. For other fixes, focused final-state verification may suffice. Disclose when the baseline was not run.
-- Reuse passing results for an unchanged tested component when its inputs, dependencies, environment, and relevant contract are unchanged, even across unrelated revision changes. State the checked scope and reuse rationale; never call an old full-suite run a pass on a new head.
+- Batch related edits before checks. During development, run checks that can change the next decision, not the full suite at every edit or handoff.
+- For security or data-loss fixes, use the same symptom reproducer under equivalent conditions: baseline fails, patch passes. Keep baseline evidence; repeat it only if the reproducer or assumptions change. Other fixes may need only focused final checks. Disclose any unrun baseline.
+- Reuse passing component checks if inputs, dependencies, environment, and contract are unchanged, even across unrelated revisions. State scope and why reuse applies. An old full suite is not a pass on a new head.
 - By default, before completion or commits, run the smallest affected authoritative checks and the applicable gates on the final revision. Apply documented scoped exceptions under Authority and Evidence; distinguish this file's defaults from independently imposed requirements.
 - Inspect actual exit status, failures, and relevant output. Report passed, failed, reused, skipped, and unverified checks; child reports alone are not verification.
 - Use disposable state, preserve explicit allowances and approval boundaries, redact secrets, and disclose substitutions rather than claiming E2E coverage. Retain a repeatable command, prerequisites, checked scope, expected/actual outcome, and inspectable result with the shared tool.
 
-Treat output completeness at every nesting layer: an outer `stdout_truncated: false` does not prove inner tool output is complete. Preserve inner truncation metadata and full-output paths instead of printing only the output text. Inspect omission markers and recover relevant omitted content from the original capture before claiming comprehensive review; if unavailable, state the evidence gap rather than rerunning a state-changing operation.
+Check output at each layer: outer `stdout_truncated: false` does not prove inner output is complete. Retain inner truncation metadata and capture paths. Check omission markers and recover relevant content from the original capture; if unavailable, report the gap rather than replaying a mutation or claiming full review.
 
-Avoid exhaustive matrices, redundant assertions, source-substring tests, and one-off evidence frameworks. Configuration may use native validators; prose needs review, not unrelated runtime trials. For instruction changes, use a small representative consuming-agent scenario only when an existing harness is available; otherwise report static review. Do not build a new evaluation harness just to validate wording.
+Avoid exhaustive matrices, redundant assertions, source-substring tests, and one-off evidence frameworks. Use native configuration validators. For prose, review and use a small consumer scenario if a harness exists; otherwise report static review. Do not build a harness for wording.
 
 ## Reviews and Audits
 
