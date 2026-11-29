@@ -1,6 +1,6 @@
 ---
 name: test-driven-development
-description: "Use for behavior-changing code or bug fixes."
+description: "Guide implementation and focused verification."
 version: 1.3.0
 author: Hermes Agent (adapted from obra/superpowers)
 license: MIT
@@ -13,7 +13,7 @@ metadata:
 
 # Reusable Execution and Focused Verification
 
-Build the working capability, not a growing collection of one-off tests. Prefer a small number of real-flow checks through actual entry points. Test count and coverage percentage are not completion criteria.
+Use before implementation or verification, including prose changes. Build the working capability, not a growing collection of one-off tests. Prefer a small number of real-flow checks through actual entry points. Test count and coverage percentage are not completion criteria.
 
 ## Choose the minimum useful checks
 
@@ -39,4 +39,12 @@ Use disposable state or an approved test environment. Production data, credentia
 
 Use existing runner output rather than a separate evidence framework. Redact secrets and private data. A screenshot alone does not prove hidden state or safety properties.
 
-At completion, follow the governing verification policy for focused checks, applicable repository gates, and scoped exceptions on the final revision. Inspect actual exit status and relevant output; report passed, failed, reused, skipped, and unverified checks. Child reports alone are not verification.
+At completion, follow the governing verification policy for focused checks, applicable repository gates, and scoped exceptions on the final revision. Inspect actual exit status and relevant output; report passed, failed, reused, skipped, deferred, and unverified checks. Child reports alone are not verification.
+
+At each output layer preserve truncation metadata and capture paths; an untruncated outer wrapper doesn't prove inner output is complete. Recover relevant omissions from original captures or report gaps; never replay mutations for output.
+
+## Reuse execution tools
+
+Inspect native APIs and runners before consolidating recurring supervision, deadlines, bounded capture, cleanup, source binding, or validation into a shared tool. Prefer a helper or command unless repeated callers justify a framework. Retain runnable source, repeatable command, prerequisites, scope, expected/actual outcomes, and evidence. Check representative success and important failures through real entry points. Consumers check changed integration; verify changes to ownership, cleanup, limits, permissions, persistence, and source/runtime binding.
+
+Avoid exhaustive matrices. Use native config validators. Review prose; for instructions add a small consumer scenario only with an existing harness, otherwise report static review. Don't build wording harnesses.
