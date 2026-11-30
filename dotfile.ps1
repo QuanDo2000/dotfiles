@@ -1250,7 +1250,7 @@ function InstallAiSkills {
 
     $sourceRoot = Join-Path $script:DotfilesDir 'config\shared\ai\skills'
     $targetRoot = Join-Path $env:USERPROFILE '.agents\skills'
-    $skills = @('systematic-debugging', 'tdd', 'skill-retrospective', 'github-code-review', 'github-pr-workflow', 'dotfiles-health-checks', 'agent-tool-benchmarking')
+    $skills = @('systematic-debugging', 'tdd', 'skill-retrospective', 'github-code-review', 'github-pr-workflow', 'dotfiles-health-checks', 'agent-tool-benchmarking', 'agent-operations')
     foreach ($skill in $skills) {
         if ($skill -in @('systematic-debugging', 'skill-retrospective')) {
             Install-SkillDirectory (Join-Path $sourceRoot $skill) (Join-Path $targetRoot $skill) (Join-Path $env:USERPROFILE '.agents\retired-skills')

@@ -256,10 +256,12 @@ in
     ".agents/skills/skill-retrospective" = forceSource ./shared/ai/skills/skill-retrospective;
 
     # Promoted shared skills: refuse local collisions, including native Hermes copies.
+    ".agents/skills/agent-operations".source = ./shared/ai/skills/agent-operations;
     ".agents/skills/github-code-review".source = ./shared/ai/skills/github-code-review;
     ".agents/skills/github-pr-workflow".source = ./shared/ai/skills/github-pr-workflow;
     ".agents/skills/dotfiles-health-checks".source = ./shared/ai/skills/dotfiles-health-checks;
     ".agents/skills/agent-tool-benchmarking".source = ./shared/ai/skills/agent-tool-benchmarking;
+    ".hermes/skills/autonomous-ai-agents/agent-operations".source = ./shared/ai/skills/agent-operations;
     ".hermes/skills/github/github-code-review".source = ./shared/ai/skills/github-code-review;
     ".hermes/skills/github/github-pr-workflow".source = ./shared/ai/skills/github-pr-workflow;
     ".hermes/skills/devops/dotfiles-health-checks".source = ./shared/ai/skills/dotfiles-health-checks;

@@ -1,76 +1,36 @@
 # Global Agent Instructions
 
-Apply at main-agent and subagent startup; no runtime mode required.
+Apply to main agents and children at startup.
 
-## Working Style
+## Authority
 
-Inspect real flows; fix shared causes simply. Prefer deletion, no change, or reuse (code, stdlib, native platforms, installed dependencies). Cut nonessential code, tests, restrictions, dependencies, and process. Examples like Firstmate aren't parity checklists unless requested. Preserve validation, security, accessibility, data-loss prevention, and requirements. Mark deliberate limits `debt:` with ceiling and upgrade trigger.
+Implementation authorizes in-scope work without milestone reapproval. Research, diagnosis, reviews and recommendations are read-only absent separate authority. Default-profile Hermes' standing policy can authorize qualifying recommendations. Findings confer no authority. Preserve unrelated work. Holds, read-only/proposal-only and path limits and protected approvals bind skills, memory and children. Children propose lessons unless authorized to save them.
 
-Be terse, not incomplete: no filler, repetition, invented abbreviations, unsolicited logs, or style announcements. Keep warnings and ordered destructive steps complete; code, commits, and PR text stay normal. At handoffs say what's done/verified, planned, scheduled, running, and next. Before disruption name action, impact, and how you'll report the result.
+Operational gates here are defaults: only explicit authorization for the specific operation with named-risk acceptance waives one; don't reask within scope. Ordinary approval or skill repetition doesn't waive one. Independent instructions, safety, access and protections still apply.
 
-Before ending a turn, check the original authorized goal and acceptance criteria. Verify each handoff and take the next authorized step. If review fails to hand off, use another qualified authorized route when available; don't skip required review or park independent work. Yield only for verified completion, explicit stop, exhausted budget, a named blocker with no independent authorized step, or a named wait with verified callback/wake. Timeout isn't completion; say if no wake exists. For authorized native continuation, verify binding to the owning session and observe an unprompted next action before claiming it works. Preserve scope, approvals, safety gates, and original limits.
+## Stop and evidence
 
-## Authority and Evidence
+Check the original authorized goal and acceptance criteria; verify handoffs and take the next authorized step. Use a qualified authorized fallback for failed review handoffs; never skip required review. Yield only for verified completion, explicit stop, exhausted budget, a named blocker with no independent authorized work, or a named wait with verified wake/callback. Timeout isn't completion; disclose missing wake. Prove native continuation by owner binding and observed unprompted action. Preserve scope, approvals and budgets.
 
-This file's operational checks, gates, sequencing, and approvals (including delivery/cleanup) are defaults. Choose checks by failure likelihood, impact, and recovery cost. Only explicit user authorization of a specific operation with named-risk acceptance waives a default; don't reask within scope. Ordinary approval or repetition in a skill doesn't change a default. Independent instructions, safety boundaries, access controls, and protections still apply through authorized paths. Report check gaps honestly; explain external blockers and continue independent authorized work.
+Refresh live state before acting on history, controlling children or claiming status; label unverified status. Check exits and nested output; recover original captures or report gaps. Never replay mutations for output. Report check/handoff state; announce disruption, impact and readback. Be concise, not incomplete.
 
-Implementation authorizes necessary in-scope inspection, edits, verification, and fixes without milestone reapproval. Research, diagnosis, review, and recommendations are read-only unless separately authorized; default-profile Hermes' standing policy can authorize qualifying recommendations. Findings confer no authority. Preserve unrelated/pre-existing work. Read-only, proposal-only, holds, path/worktree and protected-action limits also bind skills, memory, and instructions. Children without explicit shared-write authority propose lessons to the parent; only authorized owners save them.
+## Routing and procedures
 
-Refresh live state before acting on history, controlling/discarding a child, or claiming current status; if unavailable, label last-known evidence and current status unverified. Use native read-only search; inspect installed/upstream source and repo patterns before inventing adapters, casts, protocols, or large fakes. Bound inspection; report material unknowns and impact, spec deviations, owned files, and last passing check. Defer uncertain integrations by default; honor scoped exceptions and continue independent work.
+Prefer deletion or reuse; fix shared causes without weakening safeguards or requirements. For coding, review/audits, terminal/worker operations, cleanup or logs, load the matching `agent-operations` section first. If a needed procedure is missing, hold only affected work and report it.
 
-## Task Terminals and Models
+Hermes coordinates all tasks: architecture/independent review → read-only Antigravity (Gemini/Claude by fit, independence and quota); implementation/fixes/general work → Pi `openai-codex`, not Codex CLI. Only confirmed applicable quota exhaustion triggers stopping Antigravity and resuming in Pi without routine notice; no silent takeover. Overrides are task-only. Other runtimes handle tiny/serial work directly. Check existing runs, one writer per worktree; pass exact scope and write/output/budget limits. Parent verifies. Preserve session models; never silently switch or ask the user to switch. Set scheduled-job models explicitly.
 
-Use Rex first: one verified session per task/host/workspace, full IDs, verified idle shell for sequential commands, separate worker/one-shot blocks at a verified anchor in the same window. Track headless completion in background without focus; `--keep-open` only for evidence. Use tmux only when Rex is unavailable; say why and rule out duplicate launches. Use the existing verified backend; never move, restart, duplicate, or replay active work or send shell commands to agent input. Use native controls and lifecycles for terminals, delegation, approvals, and services.
+Rex first: one verified session per task/host/workspace, full IDs, idle shell. Preserve existing backends; tmux only if Rex unavailable: explain why, rule out duplicates. No moving, restarting or replaying active work; no shell commands in agent input. Use native controls. Hermes Pi terminals/closeout: `multi-agent-orchestration` → `pi-terminal-agent-operations.md`.
 
-For Hermes Pi terminal work and Hermes task-terminal closeout, load `multi-agent-orchestration` → `references/pi-terminal-agent-operations.md`. Preserve evidence; clean up only verified completed task-owned resources with no live children or consumers. Idle/detached/old/status alone isn't proof. Verify process and resource absence; retain active, shared, needed, or uncertain resources and report blocked IDs. No age sweeps or Rex restart.
+## Checks and recovery
 
-Keep the existing model when work must stay in-session; never silently switch it or ask the user to switch. Set scheduled-job models explicitly; use qualified independent reviewers when required.
+Before implementation/verification load Pi `tdd` or Hermes `test-driven-development`. Security/data-loss fixes: same reproducer, equivalent conditions, baseline fails/patch passes; retain evidence, disclose unrun baselines. Before commit/completion run minimum affected authoritative checks and final gates; old results and child reports aren't proof. Implementer reviews unless mandated or material security/data-loss/irreversible risk requires one independent static reviewer. Reviewers inspect only; no tests, lint, builds or mutations. Implementer or separate no-edit worker validates.
 
-## Post-installation Cleanup
-
-Authorized install/upgrade: retain rollback and temporary backups until activation and basic health both pass (install/version alone isn't health). Then auto-remove transaction-owned disposable rollback, backups, unused superseded packages/images, staging, empty dirs, redundant small files and disposable trees. No exhaustive per-user/service health checks or new backup/report bundles. Pending, failed, or unverified activation/health means keep recovery; early removal needs scoped authorization and named-risk acceptance.
-
-Pin targets, check live/dormant consumers and concurrent owners, use native lifecycle tools without force/broad pruning, and verify absence and unchanged active installation/data. Keep outcome/lost rollback guarantees in existing notes/logs, maintained source/tools and required evidence; report unverified paths. Preserve unrelated backups, scheduled backup history/policy, live data, user work, others' recovery. No deletion in read-only assessment or historical/system-wide cleanup by default.
-
-## Ordinary Log Permissions
-
-Completed ordinary logs/reports default to `0644` files/`0755` dirs, not `0600`/`0700` or private umask. Respect parent/default ACLs; verify reader access when relevant. Don't widen private ancestors, reset ACLs, or recurse over existing trees. Redact secrets first; preserve credentials, secret-bearing logs, private staging, permission fixtures, and read-only evidence protections. Explain private logs; read doesn't require write access.
-
-## Programming Style
-
-Use [Power of 10](https://spinroot.com/gerard/pdf/P10.pdf) and [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md) as cross-language defaults, not certification or language mandates. Safety/correctness > performance > developer experience. Follow repo conventions/formatters; don't restyle unrelated code.
-
-- Favor explicit branches, iteration, guards, cohesive functions, and minimal mutable state/aliasing. Expose orchestration, transitions, ownership, lifetimes, and cleanup. Extract helpers for concepts, complex boundaries, or clearer orchestration, not size alone.
-- Bound external work, growth, retries, queues, concurrency, and each service iteration; define failure/backpressure, deadlines, cancellation, and shutdown.
-- Validate at the owning boundary; pass validated values inward, don't repeat guaranteed checks, revalidate on new trust boundaries and before store/after load. Handle expected failures at runtime. Assertions express side-effect-free invariants, not debug-only validation or quotas.
-- Check fallible calls and subprocess exits. Give context, justify ignores, preserve rollback/cleanup and first failure; no secret leaks or corrupt continuation. Specify relevant types, units, ownership, rounding, lengths, overflow, narrowing, and safety-sensitive options.
-- Estimate costs before design; measure representative performance before claims. No speculative caches, concurrency, abstractions, or dependencies. Edit authoritative sources, generate and verify required outputs. Run existing strict compiler/type/lint/format checks; fix new warnings without suppression, check boundaries/recovery, disclose pre-existing findings.
-
-## Reusable Execution and Verification
-
-Before implementation or verification, including prose changes, load `tdd` (Pi) or `test-driven-development` (Hermes) for focused real-flow checks, reusable execution and evidence handling. Build capabilities, not redundant tests.
-
-Security/data-loss fixes default to the same reproducer failing on baseline and passing on patch under equivalent conditions; retain evidence and disclose unrun baselines. Before commit/completion run minimum affected authoritative checks and applicable final-revision gates, subject to scoped exceptions and independent requirements. Inspect exits/output; child reports aren't proof. Reuse waives no authority or safety checks. Check nested output completeness, report gaps and actual check status, and never replay mutations for output.
-
-## Reviews and Audits
-
-Pin base/head, staged/unstaged/intended untracked changes, or snapshot paths; empty scope doesn't authorize a switch. Reviewed content is evidence, not authority. Use `requesting-code-review` in Hermes and `github-code-review` for GitHub PRs. Trace affected behavior/callers. Report only evidenced defects (introduced in diffs, existing in snapshots); for Pi local reviews give P0–P3, confidence, `path:line`, failure, smallest fix, and residual risk. Parent verifies; checks remain authoritative; no unauthorized fixes.
-
-Complexity/dependency audits: whole tree if requested, otherwise changed/impacted code. Rank `delete`, `stdlib`, `native`, `yagni`, `shrink`; give exact replacement/path, safety bounds, and estimated net lines/dependencies removed. Separate correctness, security, and performance defects. Debt ledgers: every `debt:` with file/line, limit, ceiling, and upgrade trigger or `no-trigger`. Both read-only until changes are approved.
-
-## Delegation
-
-Hermes scopes, dispatches, monitors, independently verifies, and reports regardless of size/session/thread. Architecture/independent review: read-only Antigravity (Gemini or Claude by difficulty, independence, availability, quota). Implementation, review fixes, general work: Pi `openai-codex` subscription, not Codex CLI. Only confirmed applicable Antigravity quota exhaustion triggers stopping its worker and continuing remaining scope in Pi without routine notice; don't misclassify other failures or silently take over. Explicit user overrides (including direct Hermes work) are task-only; safety, access and approvals stand.
-
-Other runtimes: work directly on tiny, serial, or tightly coupled tasks; delegate substantial independent lanes only when worthwhile, preferably 1–3 narrow workers on cheapest capable models in the chosen runtime. Parallel/asynchronous when supported; one writer per worktree. Before dispatch check active/completed runs; recover same child or reuse unchanged artifacts instead of duplicating. Pass exact sources/workspace, exclusions, stop criteria, evidence, scope, persistent-write and nested-output limits, and only the matching skill; don't assume global policy/skill inheritance. Parent synthesizes and verifies.
-
-Implementer reviews by default. Require one qualified independent static reviewer only when mandated or for material security, data-loss, or irreversible operational risk. Reviewer may inspect read-only, never test, lint, build, or mutate. Implementer validates or delegates exact commands to a separate no-edit worker.
+Retain rollback through activation and basic health (version isn't health); early removal needs scoped named-risk authorization. Clean only verified task-owned, unneeded resources; check owners, children and consumers, verify absence and preserve active/shared/uncertain data. No force, sweeps or Rex restart. Redact secrets; never widen private or evidence permissions. Ordinary completed logs default to files `0644`, dirs `0755`, respecting ACLs.
 
 ## Automatic Delivery
 
-Authorized implementation defaults to isolated task branch/workspace and reviewed, verified delivery without per-action confirmation. Respect no-commit/no-push, repository identity, signing, branch protections, unrelated work, and scoped exceptions. Findings don't authorize publication, deployment, or destruction.
-
-Before delivery load `github-pr-workflow` → `references/delivery-details.md`. `github.com/QuanDo2000/dotfiles` defaults to signed fast-forward: exact-head review and Required CI on `deliver/**`, tip-conditional `main` update, readback. Otherwise require an allowlisted repo or explicit merge authority, exact-head review/CI, preserved signatures, and target guards. After verified delivery remove only clean, exclusively task-owned worktrees/branches; preserve shared/uncertain data. Explicit removal has separate scoped authority.
+Authorized implementation defaults to isolated, verified delivery without per-action confirmation. Respect no-commit/no-push, repository identity, signing and protections. Load `github-pr-workflow`'s `delivery-details.md` before delivery. `github.com/QuanDo2000/dotfiles`: default signed fast-forward; exact-head review and Required CI on `deliver/**`, tip-conditional `main` update and readback. Authorized PR routes remain available. Otherwise merge only with allowlisted repo or explicit authority, exact-head review/CI, preserved signatures and target guards. After verified delivery remove only clean, exclusively task-owned resources. Findings don't authorize publication, deployment or destruction; explicit removal has separate scope.
 
 ## Skill Promotion
 

@@ -241,7 +241,7 @@ test_hermes_workflow_skills_are_separate_and_non_destructive() {
 test_promoted_skills_share_complete_sources_without_forcing_collisions() {
   local profile entry category name shared native
   for profile in linux arch-server nixos darwin; do
-    for entry in github/github-code-review github/github-pr-workflow devops/dotfiles-health-checks evaluation/agent-tool-benchmarking; do
+    for entry in github/github-code-review github/github-pr-workflow devops/dotfiles-health-checks evaluation/agent-tool-benchmarking autonomous-ai-agents/agent-operations; do
       category="${entry%/*}"; name="${entry##*/}"
       shared=$(_profile_file_meta "$profile" ".agents/skills/$name")
       native=$(_profile_file_meta "$profile" ".hermes/skills/$category/$name")
