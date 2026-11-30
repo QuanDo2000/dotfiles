@@ -1,0 +1,3 @@
+## Automatic Delivery
+
+Authorized implementation defaults to isolated, verified delivery without per-action confirmation. Respect no-commit/no-push, repository identity, signing and protections. Load `github-pr-workflow`'s `delivery-details.md` before delivery. `github.com/QuanDo2000/dotfiles`: default signed fast-forward; exact-head review and Required CI on `deliver/**`, tip-conditional `main` update and readback. Authorized PR routes remain available. Otherwise merge only with allowlisted repo or explicit authority, exact-head review/CI, preserved signatures and target guards. After verified delivery remove only clean, exclusively task-owned resources. Findings don't authorize publication, deployment or destruction; explicit removal has separate scope.

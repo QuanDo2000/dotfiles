@@ -1,0 +1,5 @@
+## Checks and recovery
+
+Before implementation/verification load Pi `tdd` or Hermes `test-driven-development`. Security/data-loss fixes: same reproducer, equivalent conditions, baseline fails/patch passes; retain evidence, disclose unrun baselines. Before commit/completion run minimum affected authoritative checks and final gates; old results and child reports aren't proof. Implementer reviews unless mandated or material security/data-loss/irreversible risk requires one independent static reviewer. Reviewers inspect only; no tests, lint, builds or mutations. Implementer or separate no-edit worker validates.
+
+Retain rollback through activation and basic health (version isn't health); early removal needs scoped named-risk authorization. Clean only verified task-owned, unneeded resources; check owners, children and consumers, verify absence and preserve active/shared/uncertain data. No force, sweeps or Rex restart. Redact secrets; never widen private or evidence permissions. Ordinary completed logs default to files `0644`, dirs `0755`, respecting ACLs.

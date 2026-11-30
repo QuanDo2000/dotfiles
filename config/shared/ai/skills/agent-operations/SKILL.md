@@ -1,6 +1,6 @@
 ---
 name: agent-operations
-description: Use for coding, reviews or audits, task terminals and workers, installation cleanup, or ordinary logs.
+description: Use before operational decisions. Load only needed rules.
 license: MIT
 metadata:
   author: Quan Do (QuanDo2000), Hermes Agent
@@ -8,7 +8,15 @@ metadata:
 
 # Agent operations
 
-Follow startup authority, scoped exceptions, and delivery policy. Load the matching reference before work; preserve safety, ownership, evidence, and authorized scope.
+Follow startup policy and load the relevant references before the decision or work below. If a required reference cannot load, hold affected work and report it.
+
+- Before acting on ambiguous scope, authority, holds or exceptions, or saving lessons as a child: [Authority](references/authority.md).
+- Before handling a failed handoff, claiming status or continuation, or yielding: [Stop and evidence](references/stop-evidence.md).
+- Before delegating, scheduling or using terminals: [Routing and procedures](references/routing.md).
+- Before implementation, verification or recovery: [Checks and recovery](references/checks-recovery.md).
+- Before commit, push, merge or cleanup: [Automatic Delivery](references/delivery.md); also load applicable checks and cleanup rules.
+
+Load the matching topic before affected work:
 
 - [Coding](references/coding.md)
 - [Reviews, audits and evidence](references/reviews-audits-evidence.md)

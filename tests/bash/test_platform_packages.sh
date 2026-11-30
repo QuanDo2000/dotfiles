@@ -97,8 +97,7 @@ test_pi_web_access_is_pinned() {
 }
 
 test_ai_delivery_policy_is_shared_and_finite() {
-  local agents soul delivery identity rendered_soul nix_bin username target
-  agents="$(<"$REPO_DIR/config/shared/ai/AGENTS.md")"
+  local delivery identity rendered_soul nix_bin username target status=0
   delivery="$(<"$REPO_DIR/config/shared/ai/skills/github-pr-workflow/references/delivery-details.md")"
   nix_bin="$(type -P nix)" || return
   username="$("$nix_bin" eval --raw --file "$REPO_DIR/config/host.nix" username)" || return
@@ -109,12 +108,21 @@ test_ai_delivery_policy_is_shared_and_finite() {
   fi
   rendered_soul="$("$nix_bin" build --no-link --print-out-paths \
     "path:$REPO_DIR#$target.home.file.\".hermes/SOUL.md\".source")" || return
-  soul="$(<"$rendered_soul")"
-  agents="${agents#*## Automatic Delivery}"
-  soul="${soul#*## Automatic Delivery}"
-  agents="${agents%%## *}"
-  soul="${soul%%## *}"
-  assert_equals "$(printf '%s' "$agents")" "$(printf '%s' "$soul")"
+  python3 - "$REPO_DIR/config/shared/ai/AGENTS.md" \
+    "$REPO_DIR/config/shared/ai/SOUL.md" "$rendered_soul" <<'PY' || status=$?
+from pathlib import Path
+import sys
+
+agents, identity, soul = (Path(path).read_text(encoding="utf-8") for path in sys.argv[1:])
+header = "# Global Agent Instructions\n\n"
+sections = agents.split("\n## Skill Promotion\n")
+assert len(sections) == 2 and sections[0].startswith(header)
+expected = identity + "\n" + sections[0][len(header):]
+assert soul.rstrip("\n") == expected.rstrip("\n"), "Hermes policy composition differs"
+assert len(agents) < 2000, "Pi startup policy exceeds character limit"
+assert len(soul) < 2000, "Hermes startup policy exceeds character limit"
+PY
+  assert_equals "0" "$status"
   # Shared authority and exact repository identities are the contract here.
   # Exercise interpretation with tests/ai/instruction-scenarios.md, not prose greps.
   for identity in github.com/QuanDo2000/dotfiles github.com/QuanDo2000/zmk-config github.com/QuanDo2000/chrome-puzzle-solver ssh://git@192.168.1.200:2222/quando/silly-cavern-odin.git; do
