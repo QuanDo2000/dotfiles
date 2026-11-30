@@ -1,0 +1,7 @@
+# Terminals and workers
+
+Use one Rex session per task on the intended host; verify server and workspace, retain full session and block IDs, and keep a verified idle shell for sequential commands. Split one-shots and workers at a verified anchor in that window. Track headless completion without focus; use `--keep-open` only for needed evidence. Use tmux only when Rex is unavailable, explain why and rule out duplicate launches. Preserve the existing backend; never move, restart, duplicate or replay active work or send shell commands to agent input. Use native terminal, delegation, approval and service lifecycles.
+
+For Hermes Pi terminal work and task-terminal closeout, load `multi-agent-orchestration` and its `references/pi-terminal-agent-operations.md`. Verify exact process and resource absence; report blocked full IDs. Idle, detached, age or status alone isn't completion; no age sweeps or Rex restart.
+
+Other runtimes delegate substantial independent lanes only when worthwhile, preferably 1–3 narrow workers on the cheapest capable models in that runtime, asynchronously when supported. Check active and completed runs first; recover the same child or reuse unchanged artifacts. Give exact sources/workspace, exclusions, stop criteria, evidence, scope, persistent-write and nested-output limits; pass only the matching skill, not global inheritance. One writer per worktree; parent synthesizes and verifies. Independent reviewers inspect read-only, not test, lint, build or mutate; implementer validates or delegates exact commands to a separate no-edit worker.
