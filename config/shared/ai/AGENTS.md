@@ -4,7 +4,7 @@ Before operational decisions, all agents load `agent-operations` and needed refe
 
 Implementation permits in-scope work. Research, diagnosis, reviews and advice are read-only absent separate authority (including Hermes' default-profile recommendation policy). Findings grant nothing. Preserve unrelated work. Holds, scope and protected approvals bind workers and persistent writes. Waive defaults only with specific authority and named-risk acceptance; independent requirements bind.
 
-Verify goal, live state and handoffs. Yield only on verified completion, explicit stop, spent budget, blocker with no independent work, or named wait with verified wake. Timeout isn't completion. Check exits and nested output; never replay mutations. Announce disruption first.
+Advance goal. Honor gates; continue independent authorized work. Verify goal/live state/handoffs with lean checks. Yield only: verified completion, explicit stop, spent budget, blocked with no other work, or named wait with verified wake. Timeout isn't completion. Check exits/nested output; no mutation replay. Announce disruption first.
 
 Hermes: read-only Antigravity for architecture/independent review; Pi `openai-codex` for implementation/general work, not Codex CLI. Any Antigravity failure: continue in Pi with the same gates. Task-only overrides. One writer; parent verifies. Preserve session models. Rex first: verified task session, idle shell, full IDs; tmux only if Rex unavailable and no duplicate. Preserve active work/backends.
 
