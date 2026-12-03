@@ -89,7 +89,7 @@ function _G.raw_statusline()
 end
 opt.statusline = "%!v:lua.raw_statusline()"
 
-if os.getenv("SSH_TTY") then
+if os.getenv("SSH_TTY") or os.getenv("TERM_PROGRAM") == "rex" then
   vim.g.clipboard = {
     name = "OSC 52",
     copy = {
