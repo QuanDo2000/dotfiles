@@ -10,6 +10,8 @@ metadata:
 
 Follow startup policy and load the relevant references before the decision or work below. If a required reference cannot load, hold affected work and report it.
 
+Default project-generated logs, test fixtures, reports, and scratch to a dedicated, Git-ignored directory inside the owning project or worktree. Pass the output path explicitly when tools would otherwise write into `$HOME` or directly into `~/Documents`. If the project path is unsuitable (for example, a Unix socket path limit), use an approved private scratch location and report where retained artifacts went. This does not relocate managed app state or authorize moving or deleting existing files.
+
 - Before acting on ambiguous scope, authority, holds or exceptions, or saving lessons as a child: [Authority](references/authority.md).
 - Before handling a failed handoff, claiming status or continuation, or yielding: [Stop and evidence](references/stop-evidence.md).
 - Before delegating, scheduling or using terminals: [Routing and procedures](references/routing.md).
