@@ -1,6 +1,10 @@
 # Terminals and workers
 
-Use one Rex session per task on the intended host; verify server and workspace, retain full session and block IDs, and keep a verified idle shell for sequential commands. Split one-shots and workers at a verified anchor in that window. Track headless completion without focus; use `--keep-open` only for needed evidence. Use tmux only when Rex is unavailable, explain why and rule out duplicate launches. Preserve the existing backend; never move, restart, duplicate or replay active work or send shell commands to agent input. Use native terminal, delegation, approval and service lifecycles.
+For remote terminals, use the destination’s existing Rex server via pinned OpenSSH `ssh://` (using the configured host-key pin) or another already-authorized Rex route. Before acting, verify the actual destination host, login account, Rex server instance and workspace. Use one Rex session per task on that host and workspace; verify and retain the full session and block IDs and keep a verified idle shell for sequential commands. Split one-shots and workers at a verified anchor in that window. Track headless completion without focus; use `--keep-open` only for needed evidence.
+
+Use plain authenticated SSH for remote terminal work only after bounded, read-only checks of authorized Rex routes show Rex is unavailable. State the concrete reason and verify the SSH destination and account. For local or persistent terminal work, tmux remains the fallback only when Rex is unavailable; explain why. Before either fallback, check the original backend for existing sessions, processes or command effects; reuse confirmed work there and stop if the outcome is ambiguous or duplication cannot be ruled out. An identity mismatch, hold or denied approval is not a reason to switch routes. SSH as Rex transport, SFTP and SSH diagnosis remain valid.
+
+Preserve the existing backend; never move, restart, duplicate or replay active work or send shell commands to agent input. Use native terminal, delegation, approval and service lifecycles.
 
 For Hermes Pi terminal work and task-terminal closeout, load `multi-agent-orchestration` and its `references/pi-terminal-agent-operations.md`. Verify exact process and resource absence; report blocked full IDs. Idle, detached, age or status alone isn't completion; no age sweeps or Rex restart.
 
