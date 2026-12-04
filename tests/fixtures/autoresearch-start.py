@@ -86,13 +86,21 @@ for kind, scenario in [("git", "clean"), ("jj", "clean"), ("git", "dirty"), ("jj
         assert not result.get("isError"), result
         assert "queued" in str(result["result"]).lower(), result
         if scenario == "clean":
-            kickoff = until(lambda e: e.get("type") == "extension_ui_request" and '"kickoff":' in e.get("message", ""))
+            kickoff = until(lambda e: e.get("type") == "extension_ui_request"
+                            and ('"kickoff":' in e.get("message", "") or e.get("notifyType") == "error"))
+            assert kickoff.get("notifyType") != "error", kickoff["message"]
             kickoff = json.loads(kickoff["message"])
             assert kickoff["kickoff"] == "/skill:pi-autoresearch " + goal, kickoff
             after = probe()
             work = Path(after["cwd"])
             assert work.resolve() != root.resolve() and work.resolve().parent == directory.resolve()
             assert after["parent"] == before["session"]
+            child_session = Path(after["session"])
+            with child_session.open() as stream:
+                header = json.loads(stream.readline())
+            assert header["type"] == "session" and header["parentSession"] == before["session"]
+            assert Path(header["cwd"]).resolve() == work.resolve()
+            assert child_session.stat().st_mode & 0o077 == 0, "child session file is not private"
             assert set(["autoresearch_start", "autoresearch_run", "autoresearch_log"]) <= set(after["active"])
             assert not (work / ".auto").exists(), "test accidentally started an experiment"
             parent_entries = [json.loads(line) for line in Path(before["session"]).read_text().splitlines()]
@@ -105,6 +113,7 @@ for kind, scenario in [("git", "clean"), ("jj", "clean"), ("git", "dirty"), ("jj
             send({"type": "extension_ui_response", "id": confirm["id"], "confirmed": True})
             until(lambda e: e.get("type") == "extension_ui_request" and e.get("message", "").startswith("Removed "))
             assert not work.exists()
+            assert not child_session.exists(), "cleanup left the child session file"
             assert probe()["session"] == before["session"]
         else:
             expected = "Autoresearch unavailable:" if scenario == "dirty" else "Session switch cancelled; created workspace rolled back"

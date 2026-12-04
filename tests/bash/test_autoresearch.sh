@@ -530,19 +530,22 @@ process = subprocess.Popen(
 )
 process.stdin.write(json.dumps({"id": "auto", "type": "prompt", "message": "/autoresearch reduce latency"}) + "\n")
 process.stdin.flush()
-found = False
+read_until = RpcReader(process.stdout).read_until
 try:
-    RpcReader(process.stdout).read_until(lambda event: event.get("type") == "extension_ui_request" and event.get("message") == "Autoresearch mode ON")
-    found = True
-except RuntimeError:
-    pass
-process.terminate()
-process.wait(5)
-errors = process.stderr.read()
-if errors:
-    raise SystemExit(errors)
-if not found:
-    raise SystemExit("automatic activation notification not observed")
+    event = read_until(lambda e: e.get("type") == "extension_ui_request" and
+                       (e.get("message") == "Autoresearch mode ON" or e.get("notifyType") == "error"))
+    if event.get("notifyType") == "error":
+        raise RuntimeError(event["message"])
+finally:
+    # EOF lets RPC finish handling the command instead of interrupting session replacement.
+    try:
+        _, errors = process.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise
+if process.returncode or errors:
+    raise SystemExit(errors or f"Pi RPC exited {process.returncode}")
 if not os.path.isdir(os.path.join(os.environ["WORK"], ".jj")):
     raise SystemExit("dedicated JJ workspace was not created")
 workspace_list = subprocess.run(

@@ -81,6 +81,8 @@ function persistEmptySession(session: Pick<SessionManager, "getSessionFile" | "g
   if (!fs.existsSync(sessionFile)) {
     const header = session.getHeader();
     if (!header) throw new Error("could not create a Pi session header");
+    // Pi can defer directory creation until the first conversation entry.
+    fs.mkdirSync(path.dirname(sessionFile), { recursive: true, mode: 0o700 });
     fs.writeFileSync(sessionFile, `${JSON.stringify(header)}\n`, { flag: "wx", mode: 0o600 });
   }
   return sessionFile;
