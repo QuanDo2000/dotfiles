@@ -1,6 +1,6 @@
 {
-  "registryVersion": "2026-12-04-unsung-bigeye",
-  "registrySha256": "0db0d8ba639824cc0182035f7f065a7ba04252fd2b6177e3c4a81b483651da4a",
+  "registryVersion": "2026-12-04-sound-cipher",
+  "registrySha256": "26949acdae07a60b29cc5b2a7453d8d8dc26501cb75c7341fe85ef2d45abe8d3",
   "tools": {
     "json-lsp": "4.10.0",
     "lua-language-server": "3.19.2",
