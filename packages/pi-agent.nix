@@ -2,14 +2,14 @@
 
 buildNpmPackage rec {
   pname = "pi-coding-agent";
-  version = "1.7.0";
+  version = "1.8.0";
 
   src = fetchurl {
     url = "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-${version}.tgz";
-    hash = "sha256-ywMf85t10EJ5fXSAM5h92cDlZzczlxcsC07WYdC/SCQ=";
+    hash = "sha256-MrC6bcFRpMo+9GOE56YoNd9aeF90+BugzxHXvipdtrw=";
   };
 
-  npmDepsHash = "sha256-sUEnRb+axBXiuzckX+Rw5gDY5vbXSNlfmDvSRdLhWwE=";
+  npmDepsHash = "sha256-awmDLysqeQNOnGGejdsUN+Dw1K3xLQtTqaaDPauTVSQ=";
   dontNpmBuild = true;
   npmFlags = [ "--omit=dev" "--ignore-scripts" ];
   nativeBuildInputs = [ makeWrapper python3 ];

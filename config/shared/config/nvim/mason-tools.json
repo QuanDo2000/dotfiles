@@ -1,6 +1,6 @@
 {
-  "registryVersion": "2026-12-01-kind-snail",
-  "registrySha256": "52577d891d62ba94113a7d5ca3cf76bd9228e2ce31f530378355046690fb76e9",
+  "registryVersion": "2026-12-04-unsung-bigeye",
+  "registrySha256": "0db0d8ba639824cc0182035f7f065a7ba04252fd2b6177e3c4a81b483651da4a",
   "tools": {
     "json-lsp": "4.10.0",
     "lua-language-server": "3.19.2",
