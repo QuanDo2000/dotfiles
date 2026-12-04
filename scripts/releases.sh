@@ -806,34 +806,11 @@ function _require_published_dependency_pins {
     || fail "Could not clear the integrated dependency snapshot"
 }
 
-function _wait_for_dependency_ci {
-  local head="$1" topic="$2" attempt run_id status
-  # A PR check with the same name can test a synthetic merge, not this head.
-  for ((attempt=0; attempt<20; attempt++)); do
-    IFS=$'\t' read -r run_id status < <(
-      timeout 15s gh api --hostname github.com "repos/QuanDo2000/dotfiles/actions/workflows/test.yml/runs?event=push&head_sha=$head" \
-        --jq '[.workflow_runs[] | select(.event == "push" and .head_sha == "'"$head"'" and .head_branch == "'"$topic"'")] | first | if . == null then ["-", "pending"] elif .status != "completed" then [.id, "pending"] else [.id, .conclusion] end | @tsv'
-    ) || return 1
-    case "$status" in
-      success)
-        [[ "$run_id" =~ ^[0-9]+$ ]] || return 1
-        status="$(timeout 15s gh api --hostname github.com "repos/QuanDo2000/dotfiles/actions/runs/$run_id/jobs?filter=latest" \
-          --jq '[.jobs[] | select(.name == "Required CI" and .head_sha == "'"$head"'")] | length == 1 and .[0].status == "completed" and .[0].conclusion == "success"')" || return 1
-        [[ "$status" == true ]]
-        return $? ;;
-      pending) sleep 12 || return 1 ;;
-      *) warn "Required CI for $head ended with $status"; return 1 ;;
-    esac
-  done
-  return 1
-}
-
 _publish_github_dependency_update() (
   local scope="$1" remote="$2" base="$3" subject="$4" local_ref="$5"
-  local work tree topic ref head remote_head main main_head signature candidate_ref_present=true
-  # Compare the same original objects that GitHub verifies and receives.
-  export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
-  command -v gh >/dev/null || fail "Local activation completed; GitHub CLI is required to publish. Restore gh and rerun dotfile update."
+  local work tree head main main_head
+  # Compare the same original objects that GitHub receives.
+  export GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
   git -C "$DOTFILES_DIR" diff --cached --quiet HEAD -- \
     || fail "Unexpected staged changes; leaving the activated dependency update pending"
   work="$(mktemp -d)" || fail "Failed to stage dependency candidate"
@@ -857,54 +834,28 @@ _publish_github_dependency_update() (
   _validate_pending_dependency_update "$scope"
   git -C "$DOTFILES_DIR" apply --reverse --check "$work/patch" \
     || fail "Validated dependency changes cannot be cleared safely; leaving them pending"
-  topic="deliver/dependencies-$scope-$base-$tree"
-  ref="refs/heads/$topic"
-  remote_head="$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" "$ref")" \
-    || fail "Could not inspect the dependency candidate; leaving changes pending"
-  head="${remote_head%%$'\t'*}"
-  if [[ -n "$head" ]]; then
-    [[ "$remote_head" == "$head"$'\t'"$ref" && "$head" =~ ^[0-9a-f]{40}$ ]] \
-      && timeout 120s git -C "$DOTFILES_DIR" fetch --no-tags --no-write-fetch-head "$remote" "$head" \
-      && [[ "$(git -C "$DOTFILES_DIR" show -s --format='%P %T' "$head")" == "$base $tree" ]] \
-      || fail "Existing dependency branch could not be verified: $topic; leaving changes pending"
-  else
-    main="$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" refs/heads/main)" \
-      || fail "Could not inspect main before staging; leaving changes pending"
-  fi
-  if [[ -z "$head" && "$main" != "$base"$'\t'refs/heads/main ]]; then
-    # Another checkout may already have delivered and removed the shared ref.
+  main="$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" refs/heads/main)" \
+    || fail "Could not inspect main before publishing; leaving changes pending"
+  if [[ "$main" != "$base"$'\t'refs/heads/main ]]; then
+    # A previous push may have succeeded even if the client lost its response.
     # debt: Recover from the first-parent history only within 100 commits; older updates need manual review.
-    candidate_ref_present=false
     main_head="${main%%$'\t'*}"
     [[ "$main" == "$main_head"$'\t'refs/heads/main && "$main_head" =~ ^[0-9a-f]{40}$ ]] \
       && timeout 120s git -C "$DOTFILES_DIR" fetch --no-tags --no-write-fetch-head "$remote" "$main_head" \
       && head="$(git -C "$DOTFILES_DIR" rev-list --first-parent --ancestry-path --max-count=100 "$base..$main_head" | tail -n 1)" \
       && [[ -n "$head" && "$(git -C "$DOTFILES_DIR" show -s --format='%P %T' "$head")" == "$base $tree" ]] \
-      || fail "GitHub main changed before staging; leaving dependency changes pending for review"
-  elif [[ -z "$head" ]]; then
+      || fail "GitHub main changed before publication; leaving dependency changes pending for review"
+  else
     git -C "$DOTFILES_DIR" worktree add --quiet --detach "$work/checkout" "$base" \
       && git -C "$work/checkout" apply --index "$work/patch" \
       && git -C "$work/checkout" commit -S -m "$subject" \
       && head="$(git -C "$work/checkout" rev-parse HEAD)" \
       && [[ "$(git -C "$work/checkout" show -s --format='%P %T' "$head")" == "$base $tree" ]] \
       || fail "Could not commit the validated dependency snapshot; leaving changes pending"
-    # The empty lease is create-only: it cannot replace another publisher's ref.
-    timeout 120s git -C "$DOTFILES_DIR" push --no-follow-tags --force-with-lease="$ref:" "$remote" "$head:$ref" \
-      || fail "Local activation completed; could not publish $topic. Check Git credentials and rerun dotfile update."
-  fi
-  signature="$(timeout 30s gh api --hostname github.com "repos/QuanDo2000/dotfiles/commits/$head" \
-    --jq 'select(.commit.verification.verified and .commit.verification.reason == "valid") | .sha')" \
-    && [[ "$signature" == "$head" ]] \
-    || fail "GitHub could not verify the signed candidate $head; leaving changes pending"
-  _wait_for_dependency_ci "$head" "$topic" \
-    || fail "Required CI did not pass for $topic; leaving changes pending. Check CI and rerun dotfile update."
-  _validate_pending_dependency_update "$scope"
-  main="$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" refs/heads/main)" \
-    || fail "Could not inspect main; leaving changes pending"
-  if [[ "$main" == "$base"$'\t'refs/heads/main ]]; then
+    _validate_pending_dependency_update "$scope"
     # The verified single parent is the exact leased tip: never rewrite history.
     timeout 120s git -C "$DOTFILES_DIR" push --no-follow-tags --force-with-lease="refs/heads/main:$base" "$remote" "$head:refs/heads/main" \
-      || fail "Signed fast-forward was rejected; leaving changes pending"
+      || fail "Could not push the signed fast-forward to main; leaving changes pending. Check the Git push error above (including any branch ruleset rejection)."
   fi
   main="$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" refs/heads/main)" \
     || fail "Could not read back main; leaving dependency changes pending"
@@ -935,15 +886,7 @@ _publish_github_dependency_update() (
     fail "main advanced but local fast-forward failed; the published snapshot is retained. Review the checkout and pull before activating again."
   fi
   _require_published_dependency_pins
-  if [[ "$candidate_ref_present" == true ]]; then
-    # The server may delete the ref even if the client loses the response.
-    timeout 60s git -C "$DOTFILES_DIR" push --no-follow-tags --force-with-lease="$ref:$head" "$remote" ":$ref" || true
-    if ! remote_head="$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" "$ref")" \
-      || [[ "$remote_head"$'\n' == *$'\t'"$ref"$'\n'* ]]; then
-      warn "Could not confirm removal of delivery branch $topic; inspect the remote before retrying"
-    fi
-  fi
-  info "Activated and delivered signed dependency commit $head to main" --force
+  info "Activated and published dependency commit $head to main (CI runs separately)" --force
 )
 
 function _publish_dependency_update {

@@ -263,5 +263,7 @@ test_raw_neovim_headless_config() {
   set -e
   assert_equals "0" "$status"
   assert_contains "$output" "INITIAL_BIGFILE_OK"
-  rm -rf "$data"
+  # Blink's background download can still finish writing after headless Neovim exits.
+  # Retry a raced deletion without masking either the assertions or a persistent cleanup failure.
+  rm -rf "$data" || { sleep 1; rm -rf "$data"; }
 }

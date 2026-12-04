@@ -152,9 +152,9 @@ test_dependency_publish_does_not_push_failed_rebase_validation() {
   assert_contains "$output" 'refusing publication'
 }
 
-test_github_main_dependency_publication_requires_green_signed_fast_forward() {
+prepare_github_main_dependency_publication() {
   prepare_dependency_publication
-  local repo="$DOTFILES_DIR" remote="$TEST_TMPDIR/remote.git" before output status=0 topic head advanced
+  local repo="$DOTFILES_DIR" remote="$TEST_TMPDIR/remote.git" before
   before="$(git --git-dir="$remote" rev-parse main)"
   command git -C "$repo" fetch -q origin
   command git -C "$repo" reset -q --mixed "$before"
@@ -167,7 +167,7 @@ test_github_main_dependency_publication_requires_green_signed_fast_forward() {
   command git -C "$repo" config user.signingkey "$TEST_TMPDIR/test-signing"
   printf 'test@example.com %s\n' "$(<"$TEST_TMPDIR/test-signing.pub")" > "$TEST_TMPDIR/signers"
   command git -C "$repo" config gpg.ssh.allowedSignersFile "$TEST_TMPDIR/signers"
-  # Substitute only remote identity and the GitHub response. Git pushes to a real bare repo.
+  # Substitute the remote identity; Git pushes to a real bare repo.
   git() {
     if [[ "${3:-} ${4:-}" == 'remote get-url' ]]; then
       if [[ "$5" == --push ]]; then
@@ -186,90 +186,85 @@ test_github_main_dependency_publication_requires_green_signed_fast_forward() {
   local git_binary
   git_binary="$(type -P git)" || return
   export GIT_FIXTURE_BINARY="$git_binary"
-  export PATH="$TEST_TMPDIR/bin:$PATH" CI_FIXTURE="$TEST_TMPDIR" CI_RESULT=failure
+  export PATH="$TEST_TMPDIR/bin:$PATH" PUBLICATION_FIXTURE="$TEST_TMPDIR"
   cat > "$TEST_TMPDIR/bin/git" <<'SH'
 #!/usr/bin/env bash
-if [[ "${3:-}" == push ]] && {
-  [[ "${!#}" == *:refs/heads/main && "${LOSE_MAIN_PUSH_RESPONSE:-}" == true ]] ||
-  [[ "${!#}" == :refs/heads/deliver/* && "${LOSE_DELETE_RESPONSE:-}" == true ]];
-}; then
-  "$GIT_FIXTURE_BINARY" "$@" || exit $?
-  if [[ "${!#}" == :refs/heads/deliver/* ]]; then
-    printf '%s\n' "${!#:1}" > "$CI_FIXTURE/deleted-ref"
+if [[ "${3:-}" == push ]]; then
+  printf '%s\n' "${!#}" >> "$PUBLICATION_FIXTURE/pushes"
+  if [[ "${LOSE_MAIN_PUSH_RESPONSE:-}" == true ]]; then
+    "$GIT_FIXTURE_BINARY" "$@" || exit $?
+    exit 1
   fi
-  exit 1
-fi
-if [[ "${3:-}" == ls-remote && -f "$CI_FIXTURE/deleted-ref" && "${!#}" == "$(<"$CI_FIXTURE/deleted-ref")" ]]; then
-  printf '%s\n' "${!#}" > "$CI_FIXTURE/deletion-readback"
 fi
 exec "$GIT_FIXTURE_BINARY" "$@"
 SH
   chmod +x "$TEST_TMPDIR/bin/git"
   cat > "$TEST_TMPDIR/bin/gh" <<'SH'
 #!/usr/bin/env bash
-set -eu
-[[ "$1 $2 $3 $5" == 'api --hostname github.com --jq' ]]
-case "$4" in
-  repos/QuanDo2000/dotfiles/commits/*)
-    head=${4##*/}
-    [[ "$head" =~ ^[0-9a-f]{40}$ ]]
-    git --git-dir="$CI_FIXTURE/remote.git" cat-file -e "$head^{commit}"
-    git -C "$CI_FIXTURE/repo" verify-commit "$head" >/dev/null 2>&1
-    printf '%s\n' "$head" > "$CI_FIXTURE/candidate"
-    printf '%s\n' "$head" ;;
-  'repos/QuanDo2000/dotfiles/actions/workflows/test.yml/runs?event=push&head_sha='*)
-    head=$(<"$CI_FIXTURE/candidate")
-    [[ "${4##*=}" == "$head" ]]
-    if [[ ! -e "$CI_FIXTURE/topic" ]]; then
-      git --git-dir="$CI_FIXTURE/remote.git" for-each-ref --format='%(refname:short)' refs/heads/deliver/ > "$CI_FIXTURE/topic"
-    fi
-    jq -nr --arg head "$head" --arg branch "$(<"$CI_FIXTURE/topic")" --arg result "$CI_RESULT" \
-      '{workflow_runs:[{id:123,event:"push",head_sha:$head,head_branch:$branch,status:"completed",conclusion:$result}]} | '"$6" ;;
-  'repos/QuanDo2000/dotfiles/actions/runs/123/jobs?filter=latest')
-    jq -nr --arg head "$(<"$CI_FIXTURE/candidate")" \
-      '{jobs:[{name:"Required CI",head_sha:$head,status:"completed",conclusion:"success"}]} | '"$6" ;;
-  *) exit 2 ;;
-esac
+touch "$PUBLICATION_FIXTURE/gh-called"
+exit 1
 SH
   chmod +x "$TEST_TMPDIR/bin/gh"
+}
 
+test_github_main_dependency_publication_pushes_signed_commit_without_ci() {
+  prepare_github_main_dependency_publication || return
+  local repo="$DOTFILES_DIR" remote="$TEST_TMPDIR/remote.git" before output head
+  before="$(git -C "$repo" rev-parse HEAD)"
+  output="$(_publish_dependency_update full 2>&1)" || { printf '%s\n' "$output" >&2; return 1; }
+  head="$(git -C "$repo" rev-parse HEAD)"
+  assert_contains "$output" 'CI runs separately'
+  assert_equals "$head:refs/heads/main" "$(<"$TEST_TMPDIR/pushes")"
+  assert_equals false "$([[ -e "$TEST_TMPDIR/gh-called" ]] && echo true || echo false)"
+  assert_equals "$head" "$(git --git-dir="$remote" rev-parse main)"
+  assert_equals "$before" "$(git -C "$repo" show -s --format=%P HEAD)"
+  git -C "$repo" verify-commit "$head" || return
+  assert_equals '' "$(git -C "$repo" status --porcelain)"
+  assert_equals 'new pin' "$(<"$repo/new-pin")"
+}
+
+test_github_main_dependency_publication_preserves_edits_on_rejection() {
+  prepare_github_main_dependency_publication || return
+  local repo="$DOTFILES_DIR" remote="$TEST_TMPDIR/remote.git" before output status=0
+  before="$(git -C "$repo" rev-parse HEAD)"
+  cat > "$remote/hooks/pre-receive" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' 'Required CI is expected' >&2
+exit 1
+SH
+  chmod +x "$remote/hooks/pre-receive"
   output="$(_publish_dependency_update full 2>&1)" || status=$?
   assert_equals 1 "$status"
-  assert_contains "$output" 'Required CI did not pass'
+  assert_contains "$output" 'Required CI is expected'
+  assert_contains "$output" 'leaving changes pending'
   assert_equals "$before" "$(git --git-dir="$remote" rev-parse main)"
   assert_equals "$before" "$(git -C "$repo" rev-parse HEAD)"
-  assert_file_exists "$repo/new-pin"
   _validate_pending_dependency_update full
-  topic="$(git --git-dir="$remote" for-each-ref --format='%(refname)' refs/heads/deliver/)"
-  [[ -n "$topic" ]] || return 1
-  head="$(git --git-dir="$remote" rev-parse "$topic")"
+}
 
-  CI_RESULT=success
-  status=0
+test_github_main_dependency_publication_recovers_after_lost_push_response() {
+  prepare_github_main_dependency_publication || return
+  local repo="$DOTFILES_DIR" remote="$TEST_TMPDIR/remote.git" before output status=0 head advanced
+  before="$(git -C "$repo" rev-parse HEAD)"
   output="$(LOSE_MAIN_PUSH_RESPONSE=true _publish_dependency_update full 2>&1)" || status=$?
   assert_equals 1 "$status"
-  assert_equals "$head" "$(git --git-dir="$remote" rev-parse main)"
+  head="$(git --git-dir="$remote" rev-parse main)"
+  assert_equals "$before" "$(git -C "$repo" show -s --format=%P "$head")"
+  assert_equals "$before" "$(git -C "$repo" rev-parse HEAD)"
   _validate_pending_dependency_update full
   # Another publisher advances main after our successful push lost its response.
   advanced="$(git -C "$repo" commit-tree "$head^{tree}" -p "$head" -m 'Concurrent update')" || return
-  git -C "$repo" push -q origin "$advanced:refs/heads/main" || return
-  git --git-dir="$remote" update-ref -d "$topic" "$head" || return
+  "$GIT_FIXTURE_BINARY" -C "$repo" push -q origin "$advanced:refs/heads/main" || return
   status=0
   output="$(REJECT_LOCAL_MERGE=true _publish_dependency_update full 2>&1)" || status=$?
   assert_equals 1 "$status"
   assert_contains "$output" 'validated edits restored for retry'
   _validate_pending_dependency_update full
-  # The final retry must delete the candidate ref itself, not just find it absent.
-  git --git-dir="$remote" update-ref "$topic" "$head" '' || return
-  output="$(LOSE_DELETE_RESPONSE=true _publish_dependency_update full 2>&1)" || { printf '%s\n' "$output" >&2; return 1; }
-  assert_contains "$output" 'delivered signed dependency commit'
-  assert_not_contains "$output" 'Could not confirm removal of delivery branch'
-  assert_equals "$topic" "$(<"$TEST_TMPDIR/deletion-readback")"
+  output="$(_publish_dependency_update full 2>&1)" || { printf '%s\n' "$output" >&2; return 1; }
+  assert_equals "$head:refs/heads/main" "$(<"$TEST_TMPDIR/pushes")"
   assert_equals "$advanced" "$(git --git-dir="$remote" rev-parse main)"
   assert_equals "$head" "$(git -C "$repo" rev-parse HEAD)"
-  assert_equals "$before" "$(git -C "$repo" show -s --format=%P HEAD)"
   assert_equals '' "$(git -C "$repo" status --porcelain)"
-  assert_equals '' "$(git --git-dir="$remote" for-each-ref refs/heads/deliver/)"
   assert_equals '' "$(git -C "$repo" for-each-ref refs/dotfile/published-dependencies)"
   assert_equals 'new pin' "$(<"$repo/new-pin")"
 }

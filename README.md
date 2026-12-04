@@ -386,15 +386,14 @@ checks the current machine's profile, shows the uncommitted diff, then automatic
 approves and activates validated changes. AI-only updates use the same full gate.
 Previously validated pending updates can resume under their earlier validation.
 After successful activation and local health checks, an update tracking
-`QuanDo2000/dotfiles` on GitHub `main` publishes a signed commit on a `deliver/`
-branch. It waits for **Required CI** on that exact commit, then fast-forwards
-`main` and the local checkout without a PR, merge commit, or second CI run on
-`main`. Use a canonical GitHub remote URL and authenticate Git and `gh` before
-updating. If CI fails or is pending, the validated edits remain local; after
-addressing the issue, rerun the same update to reuse its candidate. If `main`
-advances during CI, the updater preserves the local changes for reconciliation
-instead of pushing over the new tip. Other upstreams retain the commit, rebase,
-recheck, and push flow.
+`QuanDo2000/dotfiles` on GitHub `main` pushes a signed fast-forward directly
+and updates the local checkout. GitHub Actions runs the full test matrix on
+`main` after the push; the updater does not wait for it. Use a canonical GitHub
+remote, authenticate Git, and configure commit signing before updating. The
+GitHub ruleset must permit the updater's direct push without prior status checks.
+If the push is rejected or `main` has advanced, validated edits are left pending
+rather than overwriting the remote tip. Other upstreams retain the commit,
+rebase, recheck, and push flow.
 Existing unpublished commits stop publication.
 Windows pulls and activates the published pins instead of installing an
 unvalidated latest release; it reports when npm has a newer Pi release awaiting

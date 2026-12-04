@@ -1,9 +1,9 @@
 name: Tests
 
 on:
-  # Validate the exact signed candidate before it can fast-forward main.
+  # Test direct updates on main and keep delivery branches for older updaters.
   push:
-    branches: ['deliver/**']
+    branches: [main, 'deliver/**']
   pull_request:
     branches: [main]
   schedule:

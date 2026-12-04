@@ -19,7 +19,7 @@ import yaml
 workflow = yaml.safe_load(Path(sys.argv[1]).read_text())
 # PyYAML's YAML 1.1 loader reads the GitHub "on" key as boolean True.
 events = workflow.get("on", workflow.get(True))
-assert events["push"]["branches"] == ["deliver/**"]
+assert events["push"]["branches"] == ["main", "deliver/**"]
 assert events["pull_request"]["branches"] == ["main"]
 assert events["schedule"]
 assert workflow["permissions"] == {"contents": "read"}
