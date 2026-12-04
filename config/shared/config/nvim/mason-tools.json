@@ -1,6 +1,6 @@
 {
-  "registryVersion": "2026-12-04-sound-cipher",
-  "registrySha256": "26949acdae07a60b29cc5b2a7453d8d8dc26501cb75c7341fe85ef2d45abe8d3",
+  "registryVersion": "2026-12-04-sinful-area",
+  "registrySha256": "e70ed5e13eadf5beddfc802704496b2590122617af5345b2cbff8bb281fcf113",
   "tools": {
     "json-lsp": "4.10.0",
     "lua-language-server": "3.19.2",
