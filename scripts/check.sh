@@ -5,6 +5,14 @@ repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 flake="path:$repo_dir"
 cd "$repo_dir"
 
+if (( $# )); then
+  if [[ $# == 1 && "$1" == --quick ]]; then
+    exec bash "$repo_dir/scripts/check_bash.sh" --quick
+  fi
+  printf 'Usage: %s [--quick]\n' "${0##*/}" >&2
+  exit 1
+fi
+
 if [[ "${DOTFILE_CHECK_IN_DEV_SHELL:-}" != "1" ]]; then
   # Bootstrap only this command tree with the lock-pinned upstream client.
   # Its PATH survives develop; the host profile and daemon stay unchanged.

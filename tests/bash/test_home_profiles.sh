@@ -177,25 +177,45 @@ test_evaluated_profile_configures_runtime_files_and_activations() {
     source="$linux_source"
     [[ "$profile" != darwin ]] || source="$darwin_source"
     assert_equals "$source" "$(_profile_file_meta "$profile" ".pi/agent/locked-extensions/releases/$release_id" | jq -r .source)"
+    _test_absent "$(_profile_files "$profile")" '.pi/agent/extensions/fast-mode' '.local/bin/hermes-pi-delegate-fast'
   done
   nixos_files=$(_profile_files nixos); arch_files=$(_profile_files arch-server)
-  _test_present "$nixos_files" '.pi/agent/extensions/fast-mode' '.local/bin/bitwarden-picker' '.local/bin/input-method-status'
-  _test_present "$arch_files" '.pi/agent/extensions/fast-mode' '.local/bin/restic-recover'
+  _test_present "$nixos_files" '.local/bin/bitwarden-picker' '.local/bin/input-method-status'
+  _test_present "$arch_files" '.local/bin/restic-recover'
   local activation
   activation=$(_profile_activation nixos seedPiConfigs)
   for seed in 'settings.json' 'keybindings.json' 'web-search.json:../web-search.json' 'mcp.json'; do
     assert_contains "$activation" "$seed"
   done
-  assert_equals true "$(_profile_file_meta nixos '.pi/agent/extensions/fast-mode' | jq -r .force)"
-  assert_equals true "$(_profile_file_meta darwin '.pi/agent/extensions/fast-mode' | jq -r .force)"
 }
 
-test_profiles_do_not_install_agent_skills_or_instructions() {
-  local profile files
+test_profiles_sync_only_declared_instructions_and_skills() {
+  local profile files name target root skill expected_skills
+  expected_skills=$(
+    for target in .agents/skills .hermes/skills; do
+      root="$REPO_DIR/config/shared/ai/skills"
+      [[ "$target" != .hermes/skills ]] || root="$REPO_DIR/config/shared/ai/hermes/skills"
+      for skill in "$root"/*; do
+        if [[ -d "$skill" && ! -L "$skill" && -f "$skill/SKILL.md" && ! -L "$skill/SKILL.md" ]]; then
+          printf '%s/%s\n' "$target" "${skill##*/}"
+        fi
+      done
+    done | sort
+  )
   for profile in linux arch-server nixos nixos-wsl darwin; do
     files=$(_profile_files "$profile") || return
-    _test_absent "$files" '.pi/agent/AGENTS.md' '.hermes/SOUL.md' '.pi/agent/extensions/autoresearch'
-    assert_equals "" "$(grep -E '^\.(agents|hermes|pi/agent)/skills(/|$)' <<< "$files" || true)"
+    _test_absent "$files" '.codex/AGENTS.md' '.pi/agent/extensions/autoresearch'
+    for target in '.pi/agent/AGENTS.md' '.hermes/SOUL.md'; do
+      name="${target##*/}"
+      if [[ -f "$REPO_DIR/config/shared/ai/$name" ]]; then
+        assert_line_present "$files" "$target"
+        assert_contains "$(_profile_file_meta "$profile" "$target" | jq -r .source)" "/config/shared/ai/$name"
+        assert_equals false "$(_profile_file_meta "$profile" "$target" | jq -r .force)"
+      else
+        _test_absent "$files" "$target"
+      fi
+    done
+    assert_equals "$expected_skills" "$(grep -E '^\.(agents|hermes|pi/agent)/skills(/|$)' <<< "$files" || true)"
     assert_equals null "$(_profile_activation "$profile" setupRexAgents)"
     assert_equals null "$(_profile_activation "$profile" patchHermesSecurityReference)"
   done

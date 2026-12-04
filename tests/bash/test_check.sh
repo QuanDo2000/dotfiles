@@ -26,6 +26,7 @@ _check_fixture() {
   : > "$CHECK_CALLS"
   cat > "$CHECK_ROOT/tests/bash/runner.sh" <<'SH'
 printf 'bash-tests\n' >> "$CHECK_CALLS"
+printf 'bash-test-file %s\n' "${1##*/}" >> "$CHECK_CALLS"
 if [[ "${CHECK_SYNC:-0}" == 1 ]]; then
   deadline=$((SECONDS + 3))
   while [[ ! -f "$CHECK_ROOT/nix-started" ]]; do
@@ -86,6 +87,19 @@ test_check_script_runs_repo_verification() {
   while IFS= read -r lint_file; do
     assert_equals 1 "$(grep -Fxc "shellcheck -S warning -e SC1090,SC1091,SC2034,SC2088,SC2120 $lint_file" "$CHECK_CALLS")"
   done <<< "$lint_files"
+}
+
+test_quick_check_runs_only_local_smoke_files_and_propagates_failure() {
+  _check_fixture
+  touch "$CHECK_ROOT"/tests/bash/test_{cli,platform,utils,home_profiles,restic_recovery}.sh
+  local path="$CHECK_ROOT/bin:$PATH" script="$CHECK_ROOT/scripts/check.sh"
+  assert_exit_code 0 env -u DOTFILE_CHECK_IN_DEV_SHELL CHECK_FAIL=shell PATH="$path" bash "$script" --quick
+  assert_equals $'bash-test-file test_cli.sh\nbash-test-file test_platform.sh\nbash-test-file test_utils.sh' \
+    "$(grep -v '^bash-tests$' "$CHECK_CALLS" | LC_ALL=C sort)"
+  assert_exit_code 23 env CHECK_TEST_EXIT=23 PATH="$path" bash "$script" --quick
+  : > "$CHECK_CALLS"
+  assert_exit_code 1 env PATH="$path" bash "$script" --quick typo
+  assert_equals '' "$(<"$CHECK_CALLS")"
 }
 
 test_check_script_fails_closed_when_check_runtime_is_unavailable() {

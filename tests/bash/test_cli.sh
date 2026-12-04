@@ -200,33 +200,36 @@ test_upgrade_command_updates_hermes_on_nixos() {
   assert_contains "$output" 'Hermes update failed'
 }
 
-test_dotfiles_dir_override_controls_unix_entrypoint() {
-  local launcher="$TEST_HOME/dotfile-copy"
+test_help_works_without_checkout() {
+  local launcher="$TEST_HOME/dotfile-copy" output status=0
   cp "$DOTFILE_CMD" "$launcher"
-
-  local output exit_code
-  set +e
-  output=$(DOTFILES_DIR="$REPO_DIR" bash "$launcher" --help 2>&1)
-  exit_code=$?
-  set -e
-
-  assert_equals "0" "$exit_code"
-  assert_contains "$output" "Usage"
-  assert_not_contains "$output" "scripts/utils.sh"
+  output=$(DOTFILES_DIR="$TEST_HOME/missing" bash "$launcher" --dry --help 2>&1) || status=$?
+  assert_equals 0 "$status"
+  assert_contains "$output" 'Usage: dotfile-copy'
 }
 
-test_check_command_runs_repo_check_script() {
-  local root="$TEST_HOME/check-command"
-  mkdir -p "$root/scripts"
+test_check_command_resolves_launcher_or_override() (
+  local root="$TEST_HOME/check command" launcher
+  mkdir -p "$root/scripts" "$TEST_HOME/bin"
   cp "$DOTFILE_CMD" "$root/dotfile"
   for module in utils.sh platform.sh packages.sh releases.sh pins.sh doctor.sh obsidian.sh; do
     printf ':\n' > "$root/scripts/$module"
   done
-  printf '#!/usr/bin/env bash\nprintf checked > "$DOTFILES_DIR/check-ran"\n' > "$root/scripts/check.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s" "$*" > "$DOTFILES_DIR/check-ran"\n' > "$root/scripts/check.sh"
 
-  assert_exit_code 0 env DOTFILES_DIR="$root" bash "$root/dotfile" check
-  assert_file_exists "$root/check-ran"
-}
+  ln -s '../check command/dotfile' "$TEST_HOME/bin/inner"
+  ln -s "$TEST_HOME/bin/inner" "$TEST_HOME/bin/outer"
+  cp "$DOTFILE_CMD" "$TEST_HOME/dotfile-copy"
+
+  cd "$TEST_HOME" || return
+  for launcher in './check command/dotfile' bin/outer; do
+    assert_exit_code 0 bash "$launcher" check
+    assert_file_exists "$root/check-ran"
+    rm -f "$root/check-ran"
+  done
+  assert_exit_code 0 env DOTFILES_DIR='check command' bash ./dotfile-copy check --quick
+  assert_equals --quick "$(<"$root/check-ran")"
+)
 
 test_doctor_command_runs_with_health_checks() {
   mock_uname Linux
@@ -630,6 +633,10 @@ test_leaf_commands_reject_extra_arguments() {
   output=$(bash "$DOTFILE_CMD" --dry doctor --fast extra 2>&1) || exit_code=$?
   assert_equals "1" "$exit_code"
   assert_contains "$output" "Unexpected doctor argument: extra"
+  exit_code=0
+  output=$(bash "$DOTFILE_CMD" check --quick extra 2>&1) || exit_code=$?
+  assert_equals "1" "$exit_code"
+  assert_contains "$output" "Unexpected check argument: extra"
 }
 
 test_pending_dependency_marker_blocks_all_and_packages() {

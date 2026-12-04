@@ -58,6 +58,7 @@ function test_obsidian_installs_only_selected_settings {
     'keep note' | Set-Content "$env:DOTFILE_OBSIDIAN_VAULT/note.md"
     InstallManagedPackages
     Assert-FileExists "$env:DOTFILE_OBSIDIAN_VAULT/.obsidian/hotkeys.json"
+    Assert-False (Test-Path "$env:DOTFILE_OBSIDIAN_VAULT/.obsidian/settings-manifest.json")
     Assert-Equals 'keep note' (Get-Content "$env:DOTFILE_OBSIDIAN_VAULT/note.md")
     Assert-Equals '{"layout":"keep"}' (Get-Content "$env:DOTFILE_OBSIDIAN_VAULT/.obsidian/workspace.json")
 }

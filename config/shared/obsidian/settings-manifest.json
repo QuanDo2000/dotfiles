@@ -1,0 +1,17 @@
+[
+  "app.json",
+  "appearance.json",
+  "community-plugins.json",
+  "core-plugins.json",
+  "daily-notes.json",
+  "hotkeys.json",
+  "templates.json",
+  "plugins/calendar/data.json",
+  "plugins/dataview/data.json",
+  "plugins/obsidian-linter/data.json",
+  "plugins/obsidian-minimal-settings/data.json",
+  "plugins/obsidian-style-settings/data.json",
+  "plugins/obsidian-tasks-plugin/data.json",
+  "plugins/obsidian-vimrc-support/data.json",
+  "plugins/periodic-notes/data.json"
+]

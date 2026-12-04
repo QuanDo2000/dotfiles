@@ -1012,28 +1012,29 @@ test_release_file_pair_rolls_back_when_second_replace_fails() {
   unset -f mv
 }
 
-test_update_pi_release_package_skips_transaction_when_current() {
+test_npm_release_updaters_skip_transactions_when_current() {
   DRY=false
-  mkdir -p "$DOTFILES_DIR/packages"
-  cat > "$DOTFILES_DIR/packages/pi-agent.nix" <<'EOF'
-{
-  version = "1.2.3";
-  hash = "sha256-current";
-  npmDepsHash = "sha256-current";
-}
-EOF
-  printf '{"lockfileVersion":3}\n' > "$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json"
-  local calls="$TEST_TMPDIR/pi-current-calls"
+  local packages="$DOTFILES_DIR/packages" calls="$TEST_TMPDIR/current-calls"
+  local package lock label updater output exit_code
+  mkdir -p "$packages"
   _latest_npm_package_version() { printf 'latest\n' >> "$calls"; printf '1.2.3\n'; }
   _acquire_release_transaction() { printf 'acquire\n' >> "$calls"; return 99; }
 
-  local output exit_code=0
-  output=$(_update_pi_release_package 2>&1) || exit_code=$?
+  while IFS='|' read -r package lock label updater; do
+    printf '%s\n' '{' '  version = "1.2.3";' '  hash = "sha256-current";' \
+      '  npmDepsHash = "sha256-current";' '}' > "$packages/$package"
+    printf '{"lockfileVersion":3}\n' > "$packages/$lock"
+    : > "$calls"
+    exit_code=0
+    output=$("$updater" 2>&1) || exit_code=$?
 
-  assert_equals "0" "$exit_code"
-  assert_contains "$output" "Pi package already at 1.2.3"
-  assert_equals "latest" "$(<"$calls")"
-  unset -f _latest_npm_package_version _acquire_release_transaction
+    assert_equals 0 "$exit_code"
+    assert_contains "$output" "$label package already at 1.2.3"
+    assert_equals latest "$(<"$calls")"
+  done <<'CASES'
+pi-agent.nix|pi-agent-npm-shrinkwrap.json|Pi|_update_pi_release_package
+obsidian-headless.nix|obsidian-headless-package-lock.json|Obsidian Headless|_update_obsidian_headless_package
+CASES
 }
 
 test_update_pi_release_package_recovers_pending_transaction_before_version_check() {
@@ -1112,30 +1113,6 @@ EOF
   assert_equals '-rw-r--r--' "$(LC_ALL=C ls -l "$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json" | awk '{print $1}')"
 
   unset -f curl nix nix-instantiate tar
-}
-
-test_update_obsidian_headless_package_skips_transaction_when_current() {
-  DRY=false
-  mkdir -p "$DOTFILES_DIR/packages"
-  cat > "$DOTFILES_DIR/packages/obsidian-headless.nix" <<'EOF'
-{
-  version = "1.2.3";
-  hash = "sha256-current";
-  npmDepsHash = "sha256-current";
-}
-EOF
-  printf '{"lockfileVersion":3}\n' > "$DOTFILES_DIR/packages/obsidian-headless-package-lock.json"
-  local calls="$TEST_TMPDIR/obsidian-current-calls"
-  _latest_npm_package_version() { printf 'latest\n' >> "$calls"; printf '1.2.3\n'; }
-  _acquire_release_transaction() { printf 'acquire\n' >> "$calls"; return 99; }
-
-  local output exit_code=0
-  output=$(_update_obsidian_headless_package 2>&1) || exit_code=$?
-
-  assert_equals "0" "$exit_code"
-  assert_contains "$output" "Obsidian Headless package already at 1.2.3"
-  assert_equals "latest" "$(<"$calls")"
-  unset -f _latest_npm_package_version _acquire_release_transaction
 }
 
 test_update_obsidian_headless_package_pins_latest_release() {

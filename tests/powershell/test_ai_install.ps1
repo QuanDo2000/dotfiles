@@ -302,11 +302,68 @@ function test_pi_release_validation_requires_version_and_entry {
     Assert-True (Test-PiRelease $dir $version $lock)
 }
 
-function Initialize-TestFastModeSource($SeedDir) {
-    $source = Join-Path $SeedDir 'fast-mode'
-    New-Item -ItemType Directory -Force -Path $source | Out-Null
-    'export default function () {}' | Set-Content (Join-Path $source 'index.ts')
-    'export function isFastModeModel() { return true }' | Set-Content (Join-Path $source 'core.ts')
+function test_sync_ai_instructions_handles_optional_sources_and_preserves_previous_content {
+    $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
+    $source = Join-Path $script:DotfilesDir 'config\shared\ai'
+    $pi = Join-Path $env:USERPROFILE '.pi\agent\AGENTS.md'
+    $hermes = Join-Path $env:USERPROFILE '.hermes\SOUL.md'
+    New-Item -ItemType Directory -Force -Path $source, (Split-Path $pi -Parent) | Out-Null
+    Set-Content -LiteralPath $pi -Value 'previous Pi instructions'
+    Set-Content -LiteralPath (Join-Path $source 'SOUL.md') -Value 'new Hermes instructions'
+
+    SyncAiInstructions
+    Assert-Equals 'previous Pi instructions' (Get-Content -LiteralPath $pi)
+    Assert-Equals 'new Hermes instructions' (Get-Content -LiteralPath $hermes)
+
+    Set-Content -LiteralPath (Join-Path $source 'AGENTS.md') -Value 'new Pi instructions'
+    $script:Dry = $true
+    try {
+        SyncAiInstructions
+        Assert-Equals 'previous Pi instructions' (Get-Content -LiteralPath $pi)
+    } finally { $script:Dry = $false }
+
+    SyncAiInstructions
+    SyncAiInstructions
+    Assert-Equals 'new Pi instructions' (Get-Content -LiteralPath $pi)
+    $backups = @(Get-ChildItem -LiteralPath (Split-Path $pi -Parent) -Filter 'AGENTS.md.backup.*')
+    Assert-Equals 1 $backups.Count
+    Assert-Equals 'previous Pi instructions' (Get-Content -LiteralPath $backups[0].FullName)
+}
+
+function test_sync_ai_skills_copies_only_declared_skill_directories {
+    $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
+    $source = Join-Path $script:DotfilesDir 'config\shared\ai'
+    $shared = Join-Path $source 'skills\example'
+    $native = Join-Path $source 'hermes\skills\native'
+    $incomplete = Join-Path $source 'skills\incomplete'
+    $sharedTarget = Join-Path $env:USERPROFILE '.agents\skills\example'
+    $nativeTarget = Join-Path $env:USERPROFILE '.hermes\skills\native'
+    $rex = Join-Path $env:USERPROFILE '.agents\skills\rex'
+    $reference = Join-Path $shared 'references'
+    New-Item -ItemType Directory -Force -Path $reference, $native, $incomplete, $rex, $sharedTarget | Out-Null
+    Set-Content -LiteralPath (Join-Path $shared 'SKILL.md') -Value 'shared skill'
+    Set-Content -LiteralPath (Join-Path $reference 'guide.md') -Value 'reference'
+    Set-Content -LiteralPath (Join-Path $native 'SKILL.md') -Value 'Hermes skill'
+    Set-Content -LiteralPath (Join-Path $rex 'SKILL.md') -Value 'local Rex skill'
+    Set-Content -LiteralPath (Join-Path $sharedTarget 'SKILL.md') -Value 'old shared skill'
+
+    SyncAiSkills
+    SyncAiSkills
+
+    Assert-Equals 'shared skill' (Get-Content -LiteralPath (Join-Path $sharedTarget 'SKILL.md'))
+    Assert-Equals 'reference' (Get-Content -LiteralPath (Join-Path $sharedTarget 'references\guide.md'))
+    Assert-Equals 'Hermes skill' (Get-Content -LiteralPath (Join-Path $nativeTarget 'SKILL.md'))
+    Assert-Equals 'local Rex skill' (Get-Content -LiteralPath (Join-Path $rex 'SKILL.md'))
+    Assert-False (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.agents\skills\incomplete'))
+    $backupRoot = Join-Path $env:LOCALAPPDATA 'dotfiles\skill-backups\shared'
+    $backups = @(Get-ChildItem -LiteralPath $backupRoot -Directory)
+    Assert-Equals 1 $backups.Count
+    Assert-Equals 'old shared skill' (Get-Content -LiteralPath (Join-Path $backups[0].FullName 'SKILL.md'))
+
+    Remove-Item -LiteralPath $shared, $native -Recurse
+    SyncAiSkills
+    Assert-True (Test-Path -LiteralPath $sharedTarget)
+    Assert-True (Test-Path -LiteralPath $nativeTarget)
 }
 
 function Initialize-TestPiConfigSeeds {
@@ -320,7 +377,6 @@ function Initialize-TestPiConfigSeeds {
         '{}' | Set-Content -LiteralPath (Join-Path $seedDir $name)
     }
     'extension' | Set-Content -LiteralPath (Join-Path $seedDir 'codex-status.js')
-    Initialize-TestFastModeSource $seedDir
 
     return [pscustomobject]@{
         Source = Join-Path $seedDir 'codex-status.js'
@@ -382,12 +438,11 @@ function test_syncpiconfigs_creates_writable_seed_files {
     '{"workflow":"none"}' | Set-Content (Join-Path $seedDir 'web-search.json')
     '{"mcpServers":{"unixOnly":{"command":"unix"}}}' | Set-Content (Join-Path $seedDir 'mcp.json')
     'extension' | Set-Content (Join-Path $seedDir 'codex-status.js')
-    Initialize-TestFastModeSource $seedDir
     $extensionDir = Join-Path $env:USERPROFILE '.pi\agent\extensions'
     $staleFastMode = Join-Path $extensionDir 'fast-mode'
     $baseDir = Join-Path $env:LOCALAPPDATA 'dotfiles\pi'
     New-Item -ItemType Directory -Force -Path $staleFastMode, $baseDir | Out-Null
-    'obsolete' | Set-Content (Join-Path $staleFastMode 'obsolete.ts')
+    'old Pi extension' | Set-Content (Join-Path $staleFastMode 'index.ts')
     $staleReview = Join-Path $extensionDir 'review'
     New-Item -ItemType Directory -Force -Path $staleReview | Out-Null
     'obsolete' | Set-Content (Join-Path $staleReview 'obsolete.ts')
@@ -415,11 +470,10 @@ function test_syncpiconfigs_creates_writable_seed_files {
     Assert-False ((Get-Content -Raw $mcp) -like '*windowsOnly*') 'Windows should deploy the shared MCP seed'
     Assert-FileExists (Join-Path $extensionDir 'codex-status.js')
     Assert-False (Test-Path -LiteralPath (Join-Path $extensionDir 'autoresearch')) 'Pi config sync must not install autoresearch'
-    $fastMode = Join-Path $extensionDir 'fast-mode'
-    Assert-FileExists (Join-Path $fastMode 'index.ts')
-    Assert-FileExists (Join-Path $fastMode 'core.ts')
-    Assert-False (Test-Path -LiteralPath (Join-Path $fastMode 'obsolete.ts')) 'Pi fast-mode deployment should remove stale files'
-    Assert-False ([bool]((Get-Item $fastMode -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Pi fast mode should be a real directory'
+    Assert-False (Test-Path -LiteralPath $staleFastMode) 'Pi fast mode should not remain installed'
+    $backups = @(Get-ChildItem -LiteralPath (Split-Path $extensionDir -Parent) -Directory -Filter 'fast-mode.backup.*')
+    Assert-Equals 1 $backups.Count
+    Assert-Equals 'old Pi extension' (Get-Content -LiteralPath (Join-Path $backups[0].FullName 'index.ts'))
     Assert-FileExists (Join-Path $staleReview 'obsolete.ts')
     Assert-False ([bool](Get-Item $settings).LinkType) 'Pi settings should stay writable'
 }
@@ -467,7 +521,6 @@ function test_syncpiconfigs_skips_only_unchanged_regular_direct_copies {
         '{}' | Set-Content -LiteralPath (Join-Path $seedDir $name)
     }
     'linked replacement' | Set-Content -LiteralPath (Join-Path $seedDir 'codex-status.js')
-    Initialize-TestFastModeSource $seedDir
     $external = Join-Path $script:_TestTmp.FullName 'external-codex-status.js'
     'external' | Set-Content -LiteralPath $external
     New-Item -ItemType SymbolicLink -Path (Join-Path $extensionDir 'codex-status.js') -Target $external | Out-Null

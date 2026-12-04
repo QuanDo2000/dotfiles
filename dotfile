@@ -5,23 +5,85 @@ set -euo pipefail
 export DRY=false
 export QUIET=false
 export FORCE=false
-# Portable readlink -f (macOS lacks GNU readlink -f)
-_resolve() {
-  local f="$0"
-  while [ -L "$f" ]; do
-    local d; d="$(cd -P "$(dirname "$f")" && pwd)"
-    f="$(readlink "$f")"; [[ "$f" != /* ]] && f="$d/$f"
-  done
-  echo "$(cd -P "$(dirname "$f")" && pwd)/$(basename "$f")"
+ORIGINAL_ARGS=("$@")
+
+function usage {
+  printf '%s\n' "Usage: ${0##*/} [OPTIONS] [COMMAND]
+
+Commands:
+  all         Run full setup (default)
+  update [ai] Refresh all managed dependency pins and validate
+              Install native prerequisites and activate current profile
+              Update only AI tools and configs with 'update ai'
+  packages    Install system packages only
+  symlinks    Activate Home Manager config on Debian/Arch (also applies other user settings)
+  upgrade     Upgrade native system packages and Hermes if installed
+  obsidian    Bootstrap Obsidian Sync login and vault setup
+  rex-auth    Securely prompt for and validate the Rex package token (Linux)
+  pi-auth     Set up missing Pi Codex subscription and OpenRouter logins
+  nix-installer
+              Update pinned Nix installer checksums
+  obsidian-headless
+              Update pinned Obsidian Headless package
+  doctor [--fast]
+              Detect dotfile and Nix issues
+  check [--quick]
+              Run full repository checks, or local Bash smoke tests
+
+Options:
+  -d, --dry     Dry run (no changes made)
+  -f, --force   Overwrite existing files
+  -q, --quiet   Hide routine dotfile progress; keep warnings and prompts
+               Native subprocess output is unchanged
+  -h, --help    Show this help message"
 }
+
+# Parse options before resolving the checkout so help needs no modules.
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+  -d | --dry)
+    DRY=true
+    shift
+    ;;
+  -f | --force)
+    FORCE=true
+    shift
+    ;;
+  -q | --quiet)
+    QUIET=true
+    shift
+    ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  *)
+    break
+    ;;
+  esac
+done
+
+# Portable readlink -f (macOS lacks GNU readlink -f).
+_resolve() (
+  local f="$0"
+  while :; do
+    [[ "$f" == /* ]] || f="${PWD%/}/$f"
+    cd -P -- "${f%/*}/" || return
+    f="${PWD%/}/${f##*/}"
+    [[ -L "$f" ]] || break
+    f="$(readlink "$f")" || return
+  done
+  printf '%s\n' "$f"
+)
 if [[ -n "${DOTFILES_DIR:-}" ]]; then
-  DOTFILES_DIR="$(cd "$DOTFILES_DIR" && pwd)"
+  DOTFILES_DIR="$(CDPATH='' cd -- "$DOTFILES_DIR" && pwd)"
 else
-  DOTFILES_DIR="$(cd "$(dirname "$(_resolve)")" && pwd)"
+  launcher_path="$(_resolve)"
+  DOTFILES_DIR="${launcher_path%/*}"
+  DOTFILES_DIR="${DOTFILES_DIR:-/}"
 fi
 export DOTFILES_DIR
 REPO_URL="https://github.com/QuanDo2000/dotfiles.git"
-ORIGINAL_ARGS=("$@")
 
 SCRIPTS_DIR="$DOTFILES_DIR/scripts"
 
@@ -172,63 +234,6 @@ function setup_rex_auth {
   sudo "$python" "$SCRIPTS_DIR/rex_auth.py" || fail "Rex token setup failed"
 }
 
-function usage {
-  cat <<EOF
-Usage: $(basename "$0") [OPTIONS] [COMMAND]
-
-Commands:
-  all         Run full setup (default)
-  update [ai] Refresh all managed dependency pins and validate
-              Install native prerequisites and activate current profile
-              Update only AI tools and configs with 'update ai'
-  packages    Install system packages only
-  symlinks    Activate Home Manager config on Debian/Arch (also applies other user settings)
-  upgrade     Upgrade native system packages and Hermes if installed
-  obsidian    Bootstrap Obsidian Sync login and vault setup
-  rex-auth    Securely prompt for and validate the Rex package token (Linux)
-  pi-auth     Set up missing Pi Codex subscription and OpenRouter logins
-  nix-installer
-              Update pinned Nix installer checksums
-  obsidian-headless
-              Update pinned Obsidian Headless package
-  doctor [--fast]
-              Detect dotfile and Nix issues
-  check       Run full repository checks
-
-Options:
-  -d, --dry     Dry run (no changes made)
-  -f, --force   Overwrite existing files
-  -q, --quiet   Hide routine dotfile progress; keep warnings and prompts
-               Native subprocess output is unchanged
-  -h, --help    Show this help message
-EOF
-}
-
-# Parse options
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-  -d | --dry)
-    DRY=true
-    shift
-    ;;
-  -f | --force)
-    FORCE=true
-    shift
-    ;;
-  -q | --quiet)
-    QUIET=true
-    shift
-    ;;
-  -h | --help)
-    usage
-    exit 0
-    ;;
-  *)
-    break
-    ;;
-  esac
-done
-
 # Run command
 case "${1:-all}" in
 all)
@@ -309,8 +314,12 @@ obsidian-headless)
   update_obsidian_headless_release
   ;;
 check)
-  [[ $# -eq 1 ]] || fail "Unexpected check argument: ${2:-}"
-  bash "$SCRIPTS_DIR/check.sh"
+  if (( $# > 1 )); then
+    [[ "$2" == --quick ]] || fail "Unexpected check argument: $2"
+    [[ $# -eq 2 ]] || fail "Unexpected check argument: $3"
+  fi
+  shift
+  exec bash "$SCRIPTS_DIR/check.sh" "$@"
   ;;
 doctor)
   [[ $# -le 2 ]] || fail "Unexpected doctor argument: ${3:-}"

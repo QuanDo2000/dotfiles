@@ -294,6 +294,21 @@ theme there before using their settings. `update ai` does not touch either app.
 
 Note: Unix dotfiles are managed by Home Manager. `~/.zshrc` is generated from `config/unix/.zshrc.base`.
 
+### Verification
+
+For fast local feedback on Unix, run `./dotfile check --quick` (or
+`./scripts/check.sh --quick`). It uses the local test tools on PATH to run the
+Bash CLI, platform, and utility smoke tests without bootstrapping Nix. It does
+not run profile evaluations, recovery integration tests, PowerShell, or lint.
+
+For a specific change, pass test filenames to the existing runners from the repo
+root. For example:
+
+```sh
+bash tests/bash/runner.sh test_obsidian.sh
+pwsh -NoProfile -File tests/powershell/runner.ps1 test_obsidian.ps1
+```
+
 Run `./scripts/check.sh` from the repo root before pushing changes. The gate
 uses `nix shell .#check-nix` to select upstream Nix from the committed flake lock
 for its dev-shell entry and child checks. It does not replace the host's Lix/Nix
@@ -320,6 +335,50 @@ Windows. Changes confined to `config/arch-server/`, `config/nixos/`, and
 Scheduled runs and unverifiable diffs still require all platforms. Release-pin
 tests run on Linux every time; the macOS repeat and Windows Neovim integration
 run when their inputs change, on the schedule, or when the comparison is unavailable.
+
+### Agent instructions and skills
+
+Dotfiles manages these files independently, only when their sources exist:
+
+| Source in `config/shared/ai/` | Destination under the user's home |
+| --- | --- |
+| `AGENTS.md` | `.pi/agent/AGENTS.md` |
+| `SOUL.md` | `.hermes/SOUL.md` |
+
+Edit the sources in dotfiles. Home Manager links them on Unix and refuses to
+overwrite a conflicting local file. On Windows, AI setup and updates copy them
+and retain a sibling backup when replacing a different file. An absent source
+is skipped; Home Manager retires its own link, while Windows leaves prior
+copies in place.
+
+To sync a skill, commit a directory with a `SKILL.md` and any supporting files:
+
+| Source directory | Destination under the user's home |
+| --- | --- |
+| `config/shared/ai/skills/<name>/` | `.agents/skills/<name>/` |
+| `config/shared/ai/hermes/skills/<name>/` | `.hermes/skills/<name>/` |
+
+Dotfiles manages only the named skill directories, not the whole skills root.
+Home Manager links each skill and refuses conflicting directories. Windows
+copies each skill, saves replacements in `%LOCALAPPDATA%\dotfiles\skill-backups`,
+and leaves old copies in place if their source is later removed. A missing
+source directory or one with no skills installs nothing. Local skills with
+other names, including Rex's separately installed skill, stay untouched.
+Chat sessions and credentials remain native.
+
+### Fast mode
+
+Fast mode is configured in Hermes itself. Set `service_tier` under `agent` in
+`~/.hermes/config.yaml`:
+
+```yaml
+agent:
+  service_tier: fast
+```
+
+Pi does not inherit this setting when launched from Hermes. Home Manager removes
+the old Pi extension link on activation. On Windows, Pi config sync moves the
+old extension to a backup outside Pi's extension directory.
 
 ### Pi provider login (Mac and Windows)
 

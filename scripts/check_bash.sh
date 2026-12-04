@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
-# Complete Bash stage; standalone runner semantics remain unchanged.
+# Bash stage for the full gate and local smoke checks.
 set -euo pipefail
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_dir"
 
 bash_command=(python3 "$repo_dir/scripts/test_jobs.py" --jobs 6 --timeout 300)
-files=("$repo_dir"/tests/bash/test_*.sh)
+if [[ "${1:-}" == --quick && $# == 1 ]]; then
+  printf 'Quick checks: Bash CLI, platform, and utility smoke tests only. Run without --quick for the full gate.\n'
+  files=("$repo_dir"/tests/bash/test_{cli,platform,utils}.sh)
+elif (( $# == 0 )); then
+  files=("$repo_dir"/tests/bash/test_*.sh)
+else
+  printf 'Usage: %s [--quick]\n' "${0##*/}" >&2
+  exit 1
+fi
 # The Linux workflow runs Pi runtime tests in the Nix job using its built Pi.
 remaining=()
 for file in "${files[@]}"; do

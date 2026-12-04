@@ -16,6 +16,17 @@ let
     inherit source;
     force = true;
   };
+  skillFiles = root: target:
+    let
+      entries = if builtins.pathExists root then builtins.readDir root else { };
+      skills = lib.filterAttrs (name: type:
+        type == "directory" && !lib.hasPrefix "." name
+        && ((builtins.readDir (root + "/${name}"))."SKILL.md" or null) == "regular"
+      ) entries;
+    in
+    lib.mapAttrs' (name: _: lib.nameValuePair "${target}/${name}" {
+      source = root + "/${name}";
+    }) skills;
   # Generate against the pinned binaries, not on every interactive shell start.
   # Store paths invalidate automatically when the package changes.
   starshipZshInit = pkgs.runCommand "starship-init.zsh" { } ''
@@ -73,23 +84,7 @@ let
       };
     })
   ];
-  obsidianSettings = [
-    "app.json"
-    "appearance.json"
-    "community-plugins.json"
-    "core-plugins.json"
-    "daily-notes.json"
-    "hotkeys.json"
-    "plugins/calendar/data.json"
-    "plugins/dataview/data.json"
-    "plugins/obsidian-linter/data.json"
-    "plugins/obsidian-minimal-settings/data.json"
-    "plugins/obsidian-style-settings/data.json"
-    "plugins/obsidian-tasks-plugin/data.json"
-    "plugins/obsidian-vimrc-support/data.json"
-    "plugins/periodic-notes/data.json"
-    "templates.json"
-  ];
+  obsidianSettings = builtins.fromJSON (builtins.readFile ./shared/obsidian/settings-manifest.json);
   obsidianFiles = lib.genAttrs
     (map (name: "Documents/Sync/.obsidian/${name}") obsidianSettings)
     (path: forceSource (./shared/obsidian + "/${lib.removePrefix "Documents/Sync/.obsidian/" path}"));
@@ -205,7 +200,16 @@ in
   ++ lib.optionals (obsidianSync && pkgs.stdenv.hostPlatform.isLinux) obsidianSyncPackages
   ++ lib.optionals storageOffsiteBackup [ pkgs.restic ];
 
-  home.file = (lib.optionalAttrs (personalApps && pkgs.stdenv.hostPlatform.isLinux) obsidianFiles) // {
+  home.file = (lib.optionalAttrs (personalApps && pkgs.stdenv.hostPlatform.isLinux) obsidianFiles)
+    // lib.optionalAttrs (builtins.pathExists ./shared/ai/AGENTS.md) {
+      ".pi/agent/AGENTS.md".source = ./shared/ai/AGENTS.md;
+    }
+    // lib.optionalAttrs (builtins.pathExists ./shared/ai/SOUL.md) {
+      ".hermes/SOUL.md".source = ./shared/ai/SOUL.md;
+    }
+    // skillFiles ./shared/ai/skills ".agents/skills"
+    // skillFiles ./shared/ai/hermes/skills ".hermes/skills"
+    // {
     ".config/dotfiles/profile" = profileFile;
     # Preserve replacement when Home Manager forwards the XDG file's default force = false.
     "${config.xdg.configHome}/jj/config.toml".force = lib.mkForce true;
@@ -222,13 +226,7 @@ in
       '';
       force = true;
     };
-    ".local/bin/hermes-pi-delegate-fast".source = lib.getExe (pkgs.writeShellApplication {
-      name = "hermes-pi-delegate-fast";
-      runtimeInputs = [ pkgs.coreutils ];
-      text = builtins.readFile ./shared/ai/hermes/pi-delegate-fast.sh;
-    });
-    ".pi/agent/extensions/codex-status.js" = forceSource ./shared/ai/pi/codex-status.js;
-    ".pi/agent/extensions/fast-mode" = forceSource ./shared/ai/pi/fast-mode;
+    ".pi/agent/extensions/codex-status/index.js" = forceSource ./shared/ai/pi/codex-status.js;
     ".pi/agent/locked-extensions/releases/${piExtensionsReleaseId}" = forceSource pkgs.pi-extensions;
     ".local/bin/dotfile" = {
       text = ''

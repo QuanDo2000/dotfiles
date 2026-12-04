@@ -616,9 +616,8 @@ function Get-ObsidianVaultPath {
 
 function Get-ObsidianSettings {
     # debt: owns settings, not plugin/theme binaries; add reviewed release pins if fresh-vault runtime provisioning is required.
-    $files = @('app.json', 'appearance.json', 'community-plugins.json', 'core-plugins.json', 'daily-notes.json', 'hotkeys.json', 'templates.json')
-    $files += @('calendar', 'dataview', 'obsidian-linter', 'obsidian-minimal-settings', 'obsidian-style-settings', 'obsidian-tasks-plugin', 'obsidian-vimrc-support', 'periodic-notes') |
-        ForEach-Object { "plugins/$_/data.json" }
+    $manifest = Join-Path $script:DotfilesDir 'config/shared/obsidian/settings-manifest.json'
+    $files = Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
     foreach ($relative in $files) {
         $source = Join-Path $script:DotfilesDir "config/windows/obsidian/$relative"
         if (-not (Test-Path -LiteralPath $source)) { $source = Join-Path $script:DotfilesDir "config/shared/obsidian/$relative" }
@@ -1096,11 +1095,13 @@ function SyncPiConfigs {
     Copy-FileWithRollback `
         (Join-Path $seedDir 'codex-status.js') `
         (Join-Path $extensionDir 'codex-status.js') 'Pi direct config copy'
-    Install-DirectoryWithRollback `
-        (Join-Path $seedDir 'fast-mode') `
-        (Join-Path $extensionDir 'fast-mode') `
-        @('index.ts', 'core.ts') `
-        'Pi fast-mode extension'
+    # Retire the old Windows copy without deleting local edits or leaving it discoverable by Pi.
+    $legacyFastMode = Join-Path $extensionDir 'fast-mode'
+    if (Get-Item -LiteralPath $legacyFastMode -Force -ErrorAction SilentlyContinue) {
+        $backup = Join-Path $targetDir "fast-mode.backup.$([guid]::NewGuid().ToString('N'))"
+        Move-Item -LiteralPath $legacyFastMode -Destination $backup -ErrorAction Stop
+        Info "Retired Pi fast-mode extension; backup: $backup"
+    }
     } finally {
         $syncLock.Dispose()
     }
@@ -1206,6 +1207,39 @@ function Install-DirectoryWithRollback($Source, $Destination, [string[]]$Require
     }
 }
 
+function SyncAiInstructions {
+    if ($script:Dry) { return }
+
+    $sourceDir = Join-Path $script:DotfilesDir 'config\shared\ai'
+    foreach ($relative in @('.pi\agent\AGENTS.md', '.hermes\SOUL.md')) {
+        $name = Split-Path $relative -Leaf
+        $source = Join-Path $sourceDir $name
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { continue }
+        $target = Join-Path $env:USERPROFILE $relative
+        New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
+        Copy-FileWithRollback $source $target "Agent instructions ($name)" -KeepBackup
+    }
+}
+
+function SyncAiSkills {
+    if ($script:Dry) { return }
+
+    $sourceDir = Join-Path $script:DotfilesDir 'config\shared\ai'
+    foreach ($spec in @(
+        @{ Source = 'skills'; Target = '.agents\skills'; Backup = 'shared' }
+        @{ Source = 'hermes\skills'; Target = '.hermes\skills'; Backup = 'hermes' }
+    )) {
+        $root = Join-Path $sourceDir $spec.Source
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        $target = Join-Path $env:USERPROFILE $spec.Target
+        $backup = Join-Path $env:LOCALAPPDATA "dotfiles\skill-backups\$($spec.Backup)"
+        foreach ($skill in Get-ChildItem -LiteralPath $root -Directory | Where-Object { -not $_.Name.StartsWith('.') }) {
+            if (-not (Test-Path -LiteralPath (Join-Path $skill.FullName 'SKILL.md') -PathType Leaf)) { continue }
+            Install-DirectoryWithRollback $skill.FullName (Join-Path $target $skill.Name) @('SKILL.md') "Skill ($($skill.Name))" $backup
+        }
+    }
+}
+
 # Install or update agent CLIs.
 function InstallAi {
     param([switch]$Update)
@@ -1217,6 +1251,8 @@ function InstallAi {
     InstallPiLanguageServers
     InstallPiExtensions
     SyncPiConfigs
+    SyncAiInstructions
+    SyncAiSkills
     if ($Update) {
         Invoke-NativeChecked "Pi extension reconciliation failed" { pi update --extensions }
     }
