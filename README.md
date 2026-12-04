@@ -300,14 +300,9 @@ for its dev-shell entry and child checks. It does not replace the host's Lix/Nix
 profile or daemon. A missing client is realized through the normal Nix store;
 selection failure aborts the gate rather than silently changing backends.
 
-Home Manager owns shared global skills under `~/.agents/skills/`.
-Pi discovers that standard location natively. Windows copies the same reviewed, vendored skill set through
-`dotfile.ps1 update ai` or full setup; no remote skill installer runs during setup. Agent-specific
-plugins, packages, hooks, and generated runtime state
-such as `skills-lock.json`, caches, and sessions stay native and out of the repo.
-The custom Pi review and interactive GPG display extensions are no longer installed.
-Existing Windows review copies are left untouched and may remain available; remove
-them manually if no longer wanted. Signing prompts may require a normal terminal.
+Dotfile setup does not install AI instruction files or skills. Existing local
+copies on other machines are not removed by setup. Pi configuration and tools
+remain managed; chat sessions and credentials remain native.
 
 ### Pi provider login (Mac and Windows)
 

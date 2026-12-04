@@ -12,7 +12,6 @@ import signal
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.error
@@ -308,7 +307,6 @@ def update_pi_extensions(repo: Path) -> None:
     ]
     allowed_install_scripts = {
         "node_modules/node-llama-cpp",
-        "node_modules/pi-memory",
         "node_modules/tree-sitter-go",
         "node_modules/tree-sitter-javascript",
         "node_modules/tree-sitter-python",
@@ -454,14 +452,6 @@ def update_anki_zoom(repo: Path) -> None:
     print(f"updated Anki Zoom to {version}")
 
 
-def git_head(repository: str) -> str:
-    output = run("git", "ls-remote", f"https://github.com/{repository}.git", "HEAD")
-    commit = output.split()[0] if output else ""
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        die(f"failed to resolve HEAD for {repository}")
-    return commit
-
-
 def update_firacode(repo: Path) -> None:
     script = repo / "dotfile.ps1"
     text = script.read_text(encoding="utf-8")
@@ -489,103 +479,6 @@ def update_firacode(repo: Path) -> None:
     text = text.replace(hash_match.group(0), f"$script:FiraCodeNerdFontSha256 = '{archive_hash}'", 1)
     atomic_text(script, text)
     print(f"updated FiraCode Nerd Font to {version}")
-
-
-def safe_extract_tar(archive: Path, destination: Path) -> Path:
-    destination.mkdir(parents=True)
-    with tarfile.open(archive, "r:gz") as source:
-        members = source.getmembers()
-        safe_members = []
-        for member in members:
-            parts = Path(member.name).parts
-            if member.name.startswith("/") or ".." in parts:
-                die(f"unsafe archive member: {member.name}")
-            # Never materialize links from upstream. Selected skills that depend on
-            # one then fail their required SKILL.md/tree checks below.
-            if member.issym() or member.islnk():
-                continue
-            safe_members.append(member)
-        source.extractall(destination, members=safe_members, filter="data")
-    roots = [path for path in destination.iterdir() if path.is_dir()]
-    if len(roots) != 1:
-        die("source archive must contain one root directory")
-    return roots[0]
-
-
-def remove_paths(root: Path, paths: list[str]) -> None:
-    for relative in paths:
-        path = Path(relative)
-        if path.is_absolute() or ".." in path.parts:
-            die(f"unsafe excluded skill path: {relative}")
-        target = root / path
-        if target.is_symlink() or target.is_file():
-            target.unlink()
-        elif target.is_dir():
-            shutil.rmtree(target)
-
-
-def update_skills(repo: Path) -> None:
-    skills = repo / "config/shared/ai/skills"
-    metadata_path = skills / "sources.json"
-    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    updates = []
-    for name, source in metadata.items():
-        if name == "schemaVersion":
-            continue
-        mode = source.get("updateMode", "upstream")
-        if mode == "manual":
-            print(f"keeping locally adapted skills from {name}: manual upstream review required")
-            continue
-        if mode != "upstream":
-            die(f"unknown skill update mode for {name}: {mode}")
-        repository = source["repository"].removeprefix("https://github.com/").removesuffix(".git")
-        commit = git_head(repository)
-        if commit != source["commit"]:
-            updates.append((name, source, repository, commit))
-    if not updates:
-        print("vendored agent skills already current")
-        return
-
-    staged_parent = Path(tempfile.mkdtemp(prefix="dotfiles-skills-", dir=skills.parent))
-    staged = staged_parent / "skills"
-    shutil.copytree(skills, staged)
-    changed = []
-    try:
-        for name, source, repository, commit in updates:
-            archive_url = f"https://github.com/{repository}/archive/{commit}.tar.gz"
-            with tempfile.TemporaryDirectory(prefix=f"dotfiles-skill-{name}-") as temporary:
-                root = Path(temporary)
-                archive = root / "source.tar.gz"
-                download_twice(archive_url, archive)
-                extracted = safe_extract_tar(archive, root / "extracted")
-                paths = source.get("paths") or [source["path"]]
-                for relative in paths:
-                    source_path = extracted / relative
-                    if not source_path.is_dir() or not (source_path / "SKILL.md").is_file():
-                        die(f"missing selected skill path: {relative}")
-                    destination = staged / Path(relative).name
-                    shutil.rmtree(destination, ignore_errors=True)
-                    shutil.copytree(source_path, destination)
-                remove_paths(staged, source.get("excludedPaths", []))
-                license_source = next((extracted / candidate for candidate in ("LICENSE", "LICENSE.md") if (extracted / candidate).is_file()), None)
-                if license_source is None:
-                    die(f"missing upstream license for {name}")
-                shutil.copy2(license_source, staged / source["license"])
-                source["commit"] = commit
-                source["observedArchiveSha256"] = sha256(archive)
-                changed.append(name)
-        atomic_json(staged / "sources.json", metadata)
-        backup = skills.with_name(f"skills.backup.{os.getpid()}")
-        os.replace(skills, backup)
-        try:
-            os.replace(staged, skills)
-        except Exception:
-            os.replace(backup, skills)
-            raise
-        shutil.rmtree(backup)
-        print("updated vendored skills: " + ", ".join(changed))
-    finally:
-        shutil.rmtree(staged_parent, ignore_errors=True)
 
 
 def mason_pins_from_registry(registry_version: str, registry_sha256: str, registry: list[dict]) -> dict:
@@ -702,7 +595,6 @@ def main() -> int:
         "rex": update_rex,
         "anki-zoom": update_anki_zoom,
         "firacode": update_firacode,
-        "skills": update_skills,
         "neovim": update_neovim,
     }
     for target in targets:

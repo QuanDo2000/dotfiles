@@ -32,145 +32,6 @@ function Get-TestSha256($Text) {
     }
 }
 
-function Initialize-TestAiInstructions($Content = 'shared instructions') {
-    $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
-    $source = Join-Path $script:DotfilesDir 'config\shared\ai\AGENTS.md'
-    New-Item -ItemType Directory -Force -Path (Split-Path $source -Parent) | Out-Null
-    $Content | Set-Content $source
-    return $source
-}
-
-function Get-TestAiInstructionTargets {
-    return @(
-        (Join-Path $env:USERPROFILE '.codex\AGENTS.md'),
-        (Join-Path $env:USERPROFILE '.pi\agent\AGENTS.md')
-    )
-}
-
-function Assert-AiInstructionCopyFailurePreservesTarget($Target) {
-    if (Try-Skip-If-No-Symlink-Privilege) { return }
-    Initialize-TestAiInstructions | Out-Null
-    $external = Join-Path $script:_TestTmp.FullName "linked-AGENTS-$([Guid]::NewGuid().ToString('N')).md"
-    'old instructions' | Set-Content $external
-    New-Item -ItemType Directory -Force -Path (Split-Path $Target -Parent) | Out-Null
-    New-Item -ItemType SymbolicLink -Path $Target -Target $external | Out-Null
-    $script:AiInstructionStaged = $false
-    Set-CommandMock 'Copy-Item' {
-        param($LiteralPath, $Destination, [switch]$Force)
-        if ($Destination -like "$Target.tmp.*") {
-            $script:AiInstructionStaged = $true
-            'partial instructions' | Set-Content $Destination
-            throw 'simulated copy failure'
-        }
-        Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
-    }
-
-    Assert-Throws { SyncAiInstructions } 'staging copy failure should be reported'
-
-    Assert-True $script:AiInstructionStaged 'copy should stage beside destination'
-    Assert-True ([bool](Get-Item -LiteralPath $Target -Force).LinkType) 'linked destination should be preserved'
-    Assert-Equals 'old instructions' ((Get-Content -Raw $Target).Trim())
-    Assert-Equals 'old instructions' ((Get-Content -Raw $external).Trim())
-    Assert-Equals 0 @((Get-ChildItem -LiteralPath (Split-Path $Target -Parent) -Filter 'AGENTS.md.tmp.*' -Force)).Count
-}
-
-function test_syncaiinstructions_cleans_temp_and_preserves_pi_link_when_copy_fails {
-    Assert-AiInstructionCopyFailurePreservesTarget (Join-Path $env:USERPROFILE '.pi\agent\AGENTS.md')
-}
-
-function test_install_skill_directory_rejects_linked_source_root {
-    $realSource = Join-Path $script:_TestTmp.FullName 'real-source-skill'
-    $linkedSource = Join-Path $script:_TestTmp.FullName 'linked-source-skill'
-    $target = Join-Path $script:_TestTmp.FullName 'target-skill'
-    New-Item -ItemType Directory -Force -Path $realSource, $target | Out-Null
-    'new' | Set-Content (Join-Path $realSource 'SKILL.md')
-    'old' | Set-Content (Join-Path $target 'SKILL.md')
-    $linkType = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'Junction' } else { 'SymbolicLink' }
-    New-Item -ItemType $linkType -Path $linkedSource -Target $realSource | Out-Null
-
-    Assert-Throws { Install-SkillDirectory $linkedSource $target } 'linked source root should fail closed'
-    Assert-Contains (Get-Content -Raw (Join-Path $target 'SKILL.md')) 'old'
-}
-
-function test_install_skill_directory_rejects_linked_skill_file {
-    if (Try-Skip-If-No-Symlink-Privilege) { return }
-    $source = Join-Path $script:_TestTmp.FullName 'source-skill'
-    $external = Join-Path $script:_TestTmp.FullName 'external-SKILL.md'
-    $target = Join-Path $script:_TestTmp.FullName 'target-skill'
-    New-Item -ItemType Directory -Force -Path $source, $target | Out-Null
-    'external' | Set-Content $external
-    'old' | Set-Content (Join-Path $target 'SKILL.md')
-    New-Item -ItemType SymbolicLink -Path (Join-Path $source 'SKILL.md') -Target $external | Out-Null
-
-    Assert-Throws { Install-SkillDirectory $source $target } 'linked SKILL.md should fail closed'
-    Assert-Contains (Get-Content -Raw (Join-Path $target 'SKILL.md')) 'old'
-}
-
-function test_preserved_skill_rejects_linked_destination {
-    $source = Join-Path $script:_TestTmp.FullName 'source-skill'
-    $external = Join-Path $script:_TestTmp.FullName 'external-skill'
-    $target = Join-Path $script:_TestTmp.FullName 'target-skill'
-    New-Item -ItemType Directory -Force -Path $source, $external | Out-Null
-    'new' | Set-Content (Join-Path $source 'SKILL.md')
-    'old' | Set-Content (Join-Path $external 'SKILL.md')
-    $linkType = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'Junction' } else { 'SymbolicLink' }
-    New-Item -ItemType $linkType -Path $target -Target $external | Out-Null
-    Assert-Throws { Install-SkillDirectory $source $target (Join-Path $script:_TestTmp.FullName 'backups') } 'linked destination should fail closed'
-    Assert-Contains (Get-Content -Raw (Join-Path $external 'SKILL.md')) 'old'
-}
-
-function test_preserved_skill_keeps_backup_when_verification_fails {
-    $source = Join-Path $script:_TestTmp.FullName 'source-skill'
-    $target = Join-Path $script:_TestTmp.FullName 'target-skill'
-    $backupRoot = Join-Path $script:_TestTmp.FullName 'backups'
-    New-Item -ItemType Directory -Force -Path $source, $target | Out-Null
-    'new' | Set-Content (Join-Path $source 'SKILL.md')
-    'old' | Set-Content (Join-Path $target 'SKILL.md')
-    $original = (Get-Command Test-DirectoryMatchesSource).ScriptBlock
-    try {
-        Set-FunctionMock 'Test-DirectoryMatchesSource' { return $false }
-        Assert-Throws { Install-SkillDirectory $source $target $backupRoot } 'failed verification should surface'
-    } finally {
-        Set-FunctionMock 'Test-DirectoryMatchesSource' $original
-    }
-    $backups = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Filter 'target-skill.backup.*')
-    Assert-Equals 1 $backups.Count
-    if ($backups.Count -eq 1) { Assert-Contains (Get-Content -Raw (Join-Path $backups[0].FullName 'SKILL.md')) 'old' }
-}
-
-function test_install_skill_directory_skips_current_copy {
-    $source = Join-Path $script:_TestTmp.FullName 'source-skill'
-    $target = Join-Path $script:_TestTmp.FullName 'target-skill'
-    New-Item -ItemType Directory -Force -Path (Join-Path $source 'references'), (Join-Path $target 'references') | Out-Null
-    'same' | Set-Content (Join-Path $source 'SKILL.md')
-    'same' | Set-Content (Join-Path $target 'SKILL.md')
-    'same reference' | Set-Content (Join-Path $source 'references\details.md')
-    'same reference' | Set-Content (Join-Path $target 'references\details.md')
-    $script:SkillCopies = 0
-    Set-CommandMock 'Copy-Item' { $script:SkillCopies++ }
-
-    try {
-        Install-SkillDirectory $source $target
-    } finally {
-        Clear-CommandMock 'Copy-Item'
-    }
-
-    Assert-Equals 0 $script:SkillCopies
-    Assert-Contains (Get-Content -Raw (Join-Path $target 'SKILL.md')) 'same'
-}
-
-function test_install_skill_directory_preserves_current_copy_when_staging_fails {
-    $source = Join-Path $script:_TestTmp.FullName 'source-skill'
-    $target = Join-Path $script:_TestTmp.FullName 'target-skill'
-    New-Item -ItemType Directory -Force -Path $source, $target | Out-Null
-    'new' | Set-Content (Join-Path $source 'SKILL.md')
-    'old' | Set-Content (Join-Path $target 'SKILL.md')
-    Set-CommandMock 'Copy-Item' { throw 'copy failed' }
-
-    Assert-Throws { Install-SkillDirectory $source $target } 'staging copy failure should surface'
-    Assert-Contains (Get-Content -Raw (Join-Path $target 'SKILL.md')) 'old'
-}
-
 function test_install_directory_rejects_reparse_point_parent {
     if (Try-Skip-If-No-Symlink-Privilege) { return }
     $source = Join-Path $script:_TestTmp.FullName 'source-extension'
@@ -214,86 +75,6 @@ function test_install_directory_preserves_concurrent_destination_and_backup {
     $backups = @(Get-ChildItem -LiteralPath (Split-Path $target -Parent) -Filter '.autoresearch.backup.*' -Directory -Force)
     Assert-Equals 1 $backups.Count
     if ($backups.Count -eq 1) { Assert-Contains (Get-Content -Raw (Join-Path $backups[0].FullName 'index.ts')) 'old' }
-}
-
-function test_installai_skills_copies_only_vendored_shared_skills {
-    $script:DotfilesDir = Join-Path $script:_TestTmp.FullName 'dotfiles'
-    $sourceRoot = Join-Path $script:DotfilesDir 'config\shared\ai\skills'
-    $targetRoot = Join-Path $env:USERPROFILE '.agents\skills'
-    $skills = @('systematic-debugging', 'tdd', 'skill-retrospective', 'github-code-review', 'github-pr-workflow', 'dotfiles-health-checks', 'agent-tool-benchmarking', 'agent-operations')
-    foreach ($skill in $skills) {
-        $source = Join-Path $sourceRoot $skill
-        $target = Join-Path $targetRoot $skill
-        New-Item -ItemType Directory -Force -Path (Join-Path $source 'references'), $target | Out-Null
-        "vendored $skill" | Set-Content (Join-Path $source 'SKILL.md')
-        'relative file' | Set-Content (Join-Path $source 'references\details.md')
-        'stale' | Set-Content (Join-Path $target 'stale.md')
-    }
-    foreach ($skill in $skills) {
-        New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE ".pi\agent\skills\$skill") | Out-Null
-    }
-    foreach ($skill in 'reflect', 'blast-radius') {
-        $old = Join-Path $targetRoot $skill
-        New-Item -ItemType Directory -Force -Path $old | Out-Null
-        'local copy' | Set-Content (Join-Path $old 'SKILL.md')
-    }
-    New-Item -ItemType Directory -Force -Path (Join-Path $targetRoot 'test-driven-development') | Out-Null
-    'legacy' | Set-Content (Join-Path $targetRoot 'test-driven-development\SKILL.md')
-    $oldPi = Join-Path $env:USERPROFILE '.pi\agent\skills\test-driven-development'
-    New-Item -ItemType Directory -Force -Path $oldPi | Out-Null
-    'old pi copy' | Set-Content (Join-Path $oldPi 'SKILL.md')
-    # A stale source must not reinstall a retired skill or overwrite local additions.
-    $oldUnslopSource = Join-Path $sourceRoot 'unslop'
-    New-Item -ItemType Directory -Force -Path $oldUnslopSource | Out-Null
-    'retired source' | Set-Content (Join-Path $oldUnslopSource 'SKILL.md')
-    foreach ($root in $targetRoot, (Join-Path $env:USERPROFILE '.pi\agent\skills')) {
-        $retiring = Join-Path $root 'unslop'
-        New-Item -ItemType Directory -Force -Path $retiring | Out-Null
-        'local unslop' | Set-Content (Join-Path $retiring 'SKILL.md')
-        'local addition' | Set-Content (Join-Path $retiring 'notes.md')
-    }
-    Set-CommandMock 'npx' { throw 'npx must not install shared skills' }
-
-    InstallAiSkills
-
-    foreach ($skill in $skills) {
-        $target = Join-Path $targetRoot $skill
-        Assert-Contains (Get-Content -Raw (Join-Path $target 'SKILL.md')) "vendored $skill"
-        Assert-FileExists (Join-Path $target 'references\details.md')
-        Assert-False (Test-Path (Join-Path $target 'stale.md')) "Stale shared skill file remains for $skill"
-    }
-    foreach ($skill in $skills) {
-        if ($skill -in @('systematic-debugging', 'skill-retrospective')) {
-            Assert-True (Test-Path (Join-Path $env:USERPROFILE ".pi\agent\skills\$skill")) "Previous Pi copy was removed for $skill"
-            $backups = @(Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE '.agents\retired-skills') -Directory -Filter "$skill.backup.*")
-            Assert-Equals 1 $backups.Count
-            if ($backups.Count -eq 1) { Assert-FileExists (Join-Path $backups[0].FullName 'stale.md') }
-        } else {
-            Assert-False (Test-Path (Join-Path $env:USERPROFILE ".pi\agent\skills\$skill")) "Stale Pi copy remains for $skill"
-        }
-    }
-    foreach ($skill in 'reflect', 'blast-radius') {
-        Assert-Contains (Get-Content -Raw (Join-Path $targetRoot "$skill\SKILL.md")) 'local copy'
-    }
-    Assert-False (Test-Path (Join-Path $targetRoot 'test-driven-development')) 'Old shared skill name remains discoverable'
-    $retired = @(Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE '.agents') -Directory -Filter 'test-driven-development.backup.*')
-    Assert-Equals 1 $retired.Count
-    if ($retired.Count -eq 1) { Assert-Contains (Get-Content -Raw (Join-Path $retired[0].FullName 'SKILL.md')) 'legacy' }
-    Assert-False (Test-Path (Join-Path $env:USERPROFILE '.pi\agent\skills\test-driven-development')) 'Old Pi skill remains discoverable'
-    $piRetired = @(Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE '.pi\agent\retired-skills') -Directory -Filter 'test-driven-development.backup.*')
-    Assert-Equals 1 $piRetired.Count
-    if ($piRetired.Count -eq 1) { Assert-Contains (Get-Content -Raw (Join-Path $piRetired[0].FullName 'SKILL.md')) 'old pi copy' }
-    foreach ($root in $targetRoot, (Join-Path $env:USERPROFILE '.pi\agent\skills')) {
-        Assert-False (Test-Path (Join-Path $root 'unslop')) 'Retired unslop remains discoverable'
-    }
-    foreach ($root in (Join-Path $env:USERPROFILE '.agents'), (Join-Path $env:USERPROFILE '.pi\agent\retired-skills')) {
-        $backups = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'unslop.backup.*')
-        Assert-Equals 1 $backups.Count
-        if ($backups.Count -eq 1) {
-            Assert-Contains (Get-Content -Raw (Join-Path $backups[0].FullName 'SKILL.md')) 'local unslop'
-            Assert-Contains (Get-Content -Raw (Join-Path $backups[0].FullName 'notes.md')) 'local addition'
-        }
-    }
 }
 
 function test_ai_installers_do_not_expose_unused_update_switches {
@@ -521,19 +302,6 @@ function test_pi_release_validation_requires_version_and_entry {
     Assert-True (Test-PiRelease $dir $version $lock)
 }
 
-function Initialize-TestAutoresearchSource($SeedDir) {
-    $source = Join-Path $SeedDir 'autoresearch'
-    New-Item -ItemType Directory -Force -Path (Join-Path $source 'skill') | Out-Null
-    'export default function () {}' | Set-Content (Join-Path $source 'index.ts')
-    'runtime' | Set-Content (Join-Path $source 'runtime.ts')
-    'safety' | Set-Content (Join-Path $source 'safety.ts')
-    'git' | Set-Content (Join-Path $source 'git.ts')
-    'jj' | Set-Content (Join-Path $source 'jj.ts')
-    'vcs' | Set-Content (Join-Path $source 'vcs.ts')
-    'metrics' | Set-Content (Join-Path $source 'metrics.ts')
-    "---`nname: pi-autoresearch`n---" | Set-Content (Join-Path $source 'skill\SKILL.md')
-}
-
 function Initialize-TestFastModeSource($SeedDir) {
     $source = Join-Path $SeedDir 'fast-mode'
     New-Item -ItemType Directory -Force -Path $source | Out-Null
@@ -552,7 +320,6 @@ function Initialize-TestPiConfigSeeds {
         '{}' | Set-Content -LiteralPath (Join-Path $seedDir $name)
     }
     'extension' | Set-Content -LiteralPath (Join-Path $seedDir 'codex-status.js')
-    Initialize-TestAutoresearchSource $seedDir
     Initialize-TestFastModeSource $seedDir
 
     return [pscustomobject]@{
@@ -615,14 +382,11 @@ function test_syncpiconfigs_creates_writable_seed_files {
     '{"workflow":"none"}' | Set-Content (Join-Path $seedDir 'web-search.json')
     '{"mcpServers":{"unixOnly":{"command":"unix"}}}' | Set-Content (Join-Path $seedDir 'mcp.json')
     'extension' | Set-Content (Join-Path $seedDir 'codex-status.js')
-    Initialize-TestAutoresearchSource $seedDir
     Initialize-TestFastModeSource $seedDir
     $extensionDir = Join-Path $env:USERPROFILE '.pi\agent\extensions'
-    $staleAutoresearch = Join-Path $extensionDir 'autoresearch'
     $staleFastMode = Join-Path $extensionDir 'fast-mode'
     $baseDir = Join-Path $env:LOCALAPPDATA 'dotfiles\pi'
-    New-Item -ItemType Directory -Force -Path $staleAutoresearch, $staleFastMode, $baseDir | Out-Null
-    'obsolete' | Set-Content (Join-Path $staleAutoresearch 'obsolete.ts')
+    New-Item -ItemType Directory -Force -Path $staleFastMode, $baseDir | Out-Null
     'obsolete' | Set-Content (Join-Path $staleFastMode 'obsolete.ts')
     $staleReview = Join-Path $extensionDir 'review'
     New-Item -ItemType Directory -Force -Path $staleReview | Out-Null
@@ -650,14 +414,7 @@ function test_syncpiconfigs_creates_writable_seed_files {
     Assert-Contains (Get-Content -Raw $mcp) '"unixOnly"'
     Assert-False ((Get-Content -Raw $mcp) -like '*windowsOnly*') 'Windows should deploy the shared MCP seed'
     Assert-FileExists (Join-Path $extensionDir 'codex-status.js')
-    $autoresearch = Join-Path $extensionDir 'autoresearch'
-    Assert-FileExists (Join-Path $autoresearch 'index.ts')
-    Assert-FileExists (Join-Path $autoresearch 'runtime.ts')
-    Assert-FileExists (Join-Path $autoresearch 'jj.ts')
-    Assert-FileExists (Join-Path $autoresearch 'vcs.ts')
-    Assert-FileExists (Join-Path $autoresearch 'skill\SKILL.md')
-    Assert-False (Test-Path -LiteralPath (Join-Path $autoresearch 'obsolete.ts')) 'Pi autoresearch deployment should remove stale files'
-    Assert-False ([bool]((Get-Item $autoresearch -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Pi autoresearch should be a real directory'
+    Assert-False (Test-Path -LiteralPath (Join-Path $extensionDir 'autoresearch')) 'Pi config sync must not install autoresearch'
     $fastMode = Join-Path $extensionDir 'fast-mode'
     Assert-FileExists (Join-Path $fastMode 'index.ts')
     Assert-FileExists (Join-Path $fastMode 'core.ts')
@@ -710,7 +467,6 @@ function test_syncpiconfigs_skips_only_unchanged_regular_direct_copies {
         '{}' | Set-Content -LiteralPath (Join-Path $seedDir $name)
     }
     'linked replacement' | Set-Content -LiteralPath (Join-Path $seedDir 'codex-status.js')
-    Initialize-TestAutoresearchSource $seedDir
     Initialize-TestFastModeSource $seedDir
     $external = Join-Path $script:_TestTmp.FullName 'external-codex-status.js'
     'external' | Set-Content -LiteralPath $external

@@ -303,7 +303,7 @@ test_all_dependency_pin_updaters_dry_run_without_network() {
   for label in \
     "Nix installer" "Pi package" "Obsidian Headless" \
     "Pi extension closure" "WebCord" "Anki Zoom" \
-    "FiraCode Nerd Font" "vendored agent skills" "Neovim plugins"; do
+    "FiraCode Nerd Font" "Neovim plugins"; do
     assert_contains "$output" "$label"
   done
   assert_not_contains "$output" "Windows Anki add-ons"

@@ -43,7 +43,7 @@ function test_rex_preview_is_installed_and_upgraded_only_from_the_official_sourc
     $flags = '--id Superlogical.RexServer.Preview --exact --source rex --scope user'
     Assert-Equals "list $flags --disable-interactivity --accept-source-agreements" $script:RexCalls[1]
     Assert-Equals "install $flags --disable-interactivity --accept-package-agreements --accept-source-agreements" $script:RexCalls[2]
-    Assert-Equals 'rex.exe --autostart=false skill setup --agent pi' $script:RexCalls[3]
+    Assert-Equals 3 $script:RexCalls.Count
 
     $script:RexCalls.Clear()
     $script:ListExit = 0
@@ -54,8 +54,7 @@ function test_rex_preview_is_installed_and_upgraded_only_from_the_official_sourc
     Clear-CommandMock 'Get-Process'
     Set-CommandMock 'Get-Process' { @{ Name = 'rex' } }
     Sync-RexPackage -Update
-    Assert-Equals 'rex.exe --autostart=false skill setup --agent pi' $script:RexCalls[2]
-    Assert-Equals 3 $script:RexCalls.Count
+    Assert-Equals 2 $script:RexCalls.Count
 }
 
 function test_rex_preview_skips_missing_source_and_never_uses_a_lookalike_source {

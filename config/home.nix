@@ -21,19 +21,7 @@ let
   starshipZshInit = pkgs.runCommand "starship-init.zsh" { } ''
     STARSHIP_CACHE="$TMPDIR" ${lib.getExe config.programs.starship.package} init zsh --print-full-init > "$out"
   '';
-  # AGENTS.md owns the cross-agent policy. SOUL.md owns Hermes identity only;
-  # compose the complete Hermes startup file without including Pi-only sections.
-  sharedAgentPolicy = builtins.readFile ./shared/ai/AGENTS.md;
-  commonAgentSections = lib.splitString "\n## Skill Promotion\n" sharedAgentPolicy;
-  commonAgentHeader = "# Global Agent Instructions\n\n";
-  commonAgentPolicy =
-    assert builtins.length commonAgentSections == 2;
-    assert lib.hasPrefix commonAgentHeader (builtins.head commonAgentSections);
-    lib.removePrefix commonAgentHeader (builtins.head commonAgentSections);
-  hermesSoul = pkgs.writeText "hm_SOUL.md"
-    ((builtins.readFile ./shared/ai/SOUL.md) + "\n" + commonAgentPolicy);
   linuxConfig = source: lib.mkIf (desktop && pkgs.stdenv.hostPlatform.isLinux) (forceSource source);
-  rexPackage = if pkgs.stdenv.hostPlatform.isDarwin then pkgs.rex else config.programs.rex.package;
   rexThemeSetup = pkgs.writeShellScript "rex-theme-setup" ''
     exec ${pkgs.python3}/bin/python3 ${../scripts/rex_theme.py} \
       --rex ${pkgs.rex}/bin/rex \
@@ -202,7 +190,6 @@ in
   home.sessionPath = [
     "${homeDir}/.local/bin"
   ];
-  home.sessionVariables.PI_MEMORY_EXIT_SUMMARY = "0";
   # Explicit user trust store: use the current pinned bundle, not an inherited one.
   home.sessionVariables.SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-no-trust-rules-bundle.crt";
   home.sessionVariables.NIX_SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-no-trust-rules-bundle.crt";
@@ -235,39 +222,12 @@ in
       '';
       force = true;
     };
-    ".pi/agent/AGENTS.md" = forceSource ./shared/ai/AGENTS.md;
-    ".hermes/SOUL.md" = forceSource hermesSoul;
     ".local/bin/hermes-pi-delegate-fast".source = lib.getExe (pkgs.writeShellApplication {
       name = "hermes-pi-delegate-fast";
       runtimeInputs = [ pkgs.coreutils ];
       text = builtins.readFile ./shared/ai/hermes/pi-delegate-fast.sh;
     });
-    # Hermes adaptations stay separate from the shared Codex/Pi skills.
-    # Refuse unmanaged collisions; back up existing local directories first.
-    ".hermes/skills/autonomous-ai-agents/multi-agent-orchestration".source = ./shared/ai/hermes/skills/multi-agent-orchestration;
-    ".hermes/skills/software-development/requesting-code-review".source = ./shared/ai/hermes/skills/requesting-code-review;
-    ".hermes/skills/software-development/subagent-driven-development".source = ./shared/ai/hermes/skills/subagent-driven-development;
-    ".hermes/skills/software-development/writing-plans".source = ./shared/ai/hermes/skills/writing-plans;
-    ".hermes/skills/software-development/plan".source = ./shared/ai/hermes/skills/plan;
-    ".hermes/skills/software-development/systematic-debugging".source = ./shared/ai/hermes/skills/systematic-debugging;
-    ".hermes/skills/software-development/test-driven-development".source = ./shared/ai/hermes/skills/test-driven-development;
-    ".agents/skills/systematic-debugging" = forceSource ./shared/ai/skills/systematic-debugging;
-    ".agents/skills/tdd" = forceSource ./shared/ai/skills/tdd;
-    ".agents/skills/skill-retrospective" = forceSource ./shared/ai/skills/skill-retrospective;
-
-    # Promoted shared skills: refuse local collisions, including native Hermes copies.
-    ".agents/skills/agent-operations".source = ./shared/ai/skills/agent-operations;
-    ".agents/skills/github-code-review".source = ./shared/ai/skills/github-code-review;
-    ".agents/skills/github-pr-workflow".source = ./shared/ai/skills/github-pr-workflow;
-    ".agents/skills/dotfiles-health-checks".source = ./shared/ai/skills/dotfiles-health-checks;
-    ".agents/skills/agent-tool-benchmarking".source = ./shared/ai/skills/agent-tool-benchmarking;
-    ".hermes/skills/autonomous-ai-agents/agent-operations".source = ./shared/ai/skills/agent-operations;
-    ".hermes/skills/github/github-code-review".source = ./shared/ai/skills/github-code-review;
-    ".hermes/skills/github/github-pr-workflow".source = ./shared/ai/skills/github-pr-workflow;
-    ".hermes/skills/devops/dotfiles-health-checks".source = ./shared/ai/skills/dotfiles-health-checks;
-    ".hermes/skills/evaluation/agent-tool-benchmarking".source = ./shared/ai/skills/agent-tool-benchmarking;
     ".pi/agent/extensions/codex-status.js" = forceSource ./shared/ai/pi/codex-status.js;
-    ".pi/agent/extensions/autoresearch" = forceSource ./shared/ai/pi/autoresearch;
     ".pi/agent/extensions/fast-mode" = forceSource ./shared/ai/pi/fast-mode;
     ".pi/agent/locked-extensions/releases/${piExtensionsReleaseId}" = forceSource pkgs.pi-extensions;
     ".local/bin/dotfile" = {
@@ -754,21 +714,10 @@ in
       done
     '');
 
-  # Native Rex owns its dynamic agent guide; never overwrite a foreign skill.
-  home.activation.setupRexAgents = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    run ${rexPackage}/bin/rex --autostart=false skill setup --agent pi
-  '';
-
   home.activation.seedRexTheme = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin
     (lib.hm.dag.entryAfter [ "linkGeneration" ] ''
       run ${rexThemeSetup}
     '');
-
-  # A narrow upstream-compatible patch preserves all independently updated assets.
-  home.activation.patchHermesSecurityReference = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    "${pkgs.bash}/bin/bash" "${../scripts/apply_hermes_skill_fixes.sh}" \
-      "${./shared/ai/hermes/security-privacy.patch}" "${pkgs.patch}/bin/patch"
-  '';
 
   home.activation.seedPiConfigs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     for spec in settings.json keybindings.json web-search.json:../web-search.json mcp.json; do

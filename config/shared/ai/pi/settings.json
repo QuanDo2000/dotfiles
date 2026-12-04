@@ -18,8 +18,7 @@
   "followUpMode": "all",
   "hideThinkingBlock": true,
   "packages": [
-    "./locked-extensions/releases/b86a87210fcd57717d5419377e2749b8f275aae5ce2d6f4292127a03f48dbc6c/node_modules/pi-memory",
-    "./locked-extensions/releases/b86a87210fcd57717d5419377e2749b8f275aae5ce2d6f4292127a03f48dbc6c/node_modules/pi-web-access"
+    "./locked-extensions/releases/782184c935072ead9c20b136772db0a7cf5d1571d6da144ea2f483a69e2bd296/node_modules/pi-web-access"
   ],
   "steeringMode": "all",
   "terminal": {
@@ -28,7 +27,6 @@
   },
   "theme": "dark",
   "extensionChangelogVersions": {
-    "{\"source\":\"./locked-extensions/releases/b86a87210fcd57717d5419377e2749b8f275aae5ce2d6f4292127a03f48dbc6c/node_modules/pi-memory\",\"scope\":\"user\"}": "0.4.2",
-    "{\"source\":\"./locked-extensions/releases/b86a87210fcd57717d5419377e2749b8f275aae5ce2d6f4292127a03f48dbc6c/node_modules/pi-web-access\",\"scope\":\"user\"}": "0.48.0"
+    "{\"source\":\"./locked-extensions/releases/782184c935072ead9c20b136772db0a7cf5d1571d6da144ea2f483a69e2bd296/node_modules/pi-web-access\",\"scope\":\"user\"}": "0.48.0"
   }
 }

@@ -150,13 +150,6 @@ test_neovim_profiles_provide_parser_and_archive_tools() {
   done
 }
 
-test_profile_disables_pi_memory_exit_summary() {
-  local profile
-  for profile in linux arch-server nixos darwin; do
-    assert_equals 0 "$(_profile_summary "$profile" | jq -r '.sessionVariables.PI_MEMORY_EXIT_SUMMARY')"
-  done
-}
-
 test_profile_activation_targets_are_complete() {
   local wanted unit
   for unit in obsidian-sync google-drive-mount; do wanted=$(_profile_wanted arch-server "$unit"); assert_line_present "$wanted" default.target; done
@@ -186,70 +179,25 @@ test_evaluated_profile_configures_runtime_files_and_activations() {
     assert_equals "$source" "$(_profile_file_meta "$profile" ".pi/agent/locked-extensions/releases/$release_id" | jq -r .source)"
   done
   nixos_files=$(_profile_files nixos); arch_files=$(_profile_files arch-server)
-  _test_present "$nixos_files" '.hermes/SOUL.md' '.agents/skills/systematic-debugging' '.agents/skills/tdd' '.agents/skills/skill-retrospective' '.pi/agent/extensions/autoresearch' '.pi/agent/extensions/fast-mode' '.local/bin/bitwarden-picker' '.local/bin/input-method-status'
-  _test_present "$arch_files" '.hermes/SOUL.md' '.agents/skills/systematic-debugging' '.agents/skills/tdd' '.agents/skills/skill-retrospective' '.pi/agent/extensions/autoresearch' '.pi/agent/extensions/fast-mode' '.local/bin/restic-recover'
+  _test_present "$nixos_files" '.pi/agent/extensions/fast-mode' '.local/bin/bitwarden-picker' '.local/bin/input-method-status'
+  _test_present "$arch_files" '.pi/agent/extensions/fast-mode' '.local/bin/restic-recover'
   local activation
   activation=$(_profile_activation nixos seedPiConfigs)
   for seed in 'settings.json' 'keybindings.json' 'web-search.json:../web-search.json' 'mcp.json'; do
     assert_contains "$activation" "$seed"
   done
-  assert_equals true "$(_profile_file_meta nixos '.pi/agent/extensions/autoresearch' | jq -r .force)"
-  assert_equals true "$(_profile_file_meta darwin '.pi/agent/extensions/autoresearch' | jq -r .force)"
   assert_equals true "$(_profile_file_meta nixos '.pi/agent/extensions/fast-mode' | jq -r .force)"
   assert_equals true "$(_profile_file_meta darwin '.pi/agent/extensions/fast-mode' | jq -r .force)"
-  assert_equals true "$(_profile_file_meta nixos '.hermes/SOUL.md' | jq -r .force)"
-  assert_contains "$(_profile_file_meta nixos '.hermes/SOUL.md')" 'SOUL.md'
 }
 
-test_hermes_security_reference_patch_is_deployed_without_replacing_the_skill() {
-  local profile activation
-  for profile in linux arch-server nixos darwin; do
-    activation=$(_profile_activation "$profile" patchHermesSecurityReference)
-    assert_contains "$activation" 'apply_hermes_skill_fixes.sh'
-    assert_contains "$activation" 'security-privacy.patch'
-    assert_contains "$activation" '/bin/patch'
-    assert_line_absent "$(_profile_files "$profile")" '.hermes/skills/autonomous-ai-agents/hermes-agent'
-  done
-}
-
-test_hermes_workflow_skills_are_separate_and_non_destructive() {
-  local profile name target meta files category
-  for profile in linux arch-server nixos darwin; do
-    files=$(_profile_files "$profile")
-    for name in requesting-code-review subagent-driven-development writing-plans plan test-driven-development systematic-debugging multi-agent-orchestration; do
-      category=software-development
-      if [[ "$name" == multi-agent-orchestration ]]; then
-        category=autonomous-ai-agents
-        assert_line_absent "$files" ".hermes/skills/software-development/$name"
-      fi
-      target=".hermes/skills/$category/$name"
-      assert_line_present "$files" "$target"
-      meta=$(_profile_file_meta "$profile" "$target")
-      assert_equals false "$(jq -r .force <<< "$meta")"
-      assert_contains "$meta" "hermes/skills/$name"
-      assert_line_absent "$files" ".hermes/skills/$name"
-      if [[ "$name" != systematic-debugging ]]; then
-        assert_line_absent "$files" ".agents/skills/$name"
-      fi
-    done
-    assert_contains "$(_profile_file_meta "$profile" '.agents/skills/tdd')" 'ai/skills/tdd'
-    assert_line_absent "$files" '.agents/skills/test-driven-development'
-    assert_line_absent "$files" '.agents/skills/unslop'
-  done
-}
-
-test_promoted_skills_share_complete_sources_without_forcing_collisions() {
-  local profile entry category name shared native
-  for profile in linux arch-server nixos darwin; do
-    for entry in github/github-code-review github/github-pr-workflow devops/dotfiles-health-checks evaluation/agent-tool-benchmarking autonomous-ai-agents/agent-operations; do
-      category="${entry%/*}"; name="${entry##*/}"
-      shared=$(_profile_file_meta "$profile" ".agents/skills/$name")
-      native=$(_profile_file_meta "$profile" ".hermes/skills/$category/$name")
-      assert_equals false "$(jq -r .force <<< "$shared")"
-      assert_equals false "$(jq -r .force <<< "$native")"
-      assert_contains "$(jq -r .source <<< "$shared")" "ai/skills/$name"
-      assert_equals "$(jq -r .source <<< "$shared")" "$(jq -r .source <<< "$native")"
-    done
+test_profiles_do_not_install_agent_skills_or_instructions() {
+  local profile files
+  for profile in linux arch-server nixos nixos-wsl darwin; do
+    files=$(_profile_files "$profile") || return
+    _test_absent "$files" '.pi/agent/AGENTS.md' '.hermes/SOUL.md' '.pi/agent/extensions/autoresearch'
+    assert_equals "" "$(grep -E '^\.(agents|hermes|pi/agent)/skills(/|$)' <<< "$files" || true)"
+    assert_equals null "$(_profile_activation "$profile" setupRexAgents)"
+    assert_equals null "$(_profile_activation "$profile" patchHermesSecurityReference)"
   done
 }
 

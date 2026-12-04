@@ -523,7 +523,6 @@ function _update_all_dependency_pins {
     rex "Rex macOS release" \
     anki-zoom "Anki Zoom add-on" \
     firacode "FiraCode Nerd Font" \
-    skills "vendored agent skills" \
     neovim "Neovim plugins"
 }
 

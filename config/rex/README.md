@@ -17,7 +17,7 @@ winget source add --name rex --arg https://pkgs.superlogical.com/rex/winget --ty
 Then use a **normal** PowerShell to run `./dotfile.ps1 packages` and
 `./dotfile.ps1 symlinks` (or `./dotfile.ps1 all`). Without the source, package
 setup skips Rex. With it, Dotfiles installs `Superlogical.RexServer.Preview`
-from `rex` and sets up the native Pi skill without `--force`. Full `update`
+from `rex`. Full `update`
 upgrades an existing preview unless Rex is running; it does not stop Rex for
 you. The separate native `upgrade` command does not target the explicit Rex source.
 Use the per-user WinGet zip, not the MSI, for Dotfiles-managed Rex. If a different
@@ -42,8 +42,7 @@ supports those shortcuts. Native server state in `%LocalAppData%\rex` is untouch
 
 For the desktop beta, reopen Rex and check the tab placement, font, and palette.
 For the standalone package, open a fresh terminal and verify with `rex version`,
-`rex --autostart=false config check`,
-and `rex --autostart=false skill status --json`. Reload explicitly with
+and `rex --autostart=false config check`. Reload explicitly with
 `rex --autostart=false config reload` if the server is already running. Dotfiles
 does not register a service, start a server, or change SSH or firewall settings.
 See [Running on Windows](https://www.superlogical.com/rex/docs/windows/running)
@@ -284,17 +283,15 @@ Splits and tabs use Rex's native current-directory behavior. Copy/paste use nati
 
 ## Agents and status tracking
 
-On macOS and Linux, activation runs the platform's pinned CLI's **`rex skill setup --agent pi`**, without `--force`. Rex owns the dynamic guide in `~/.agents/skills/rex`; a foreign skill is preserved. It calls the installed `rex skill show`, so instructions follow the installed version. Pi and other harnesses reading this shared directory can discover it. This is not a copied/vendored custom skill, and no Codex/Claude hook files are edited.
+Rex integration does not install an agent skill.
 
-The pinned Pi already implements Rex's **Program Status Protocol (OSC 7501)** natively: working, blocked (dialogs/login), done, error, and idle. Detection is automatic inside Rex. No extension, title scraping, polling daemon, or extra `PI_PROGRAM_STATUS` override is needed. Reports contain status/session labels, not prompts or model output. Start a fresh Pi session inside Rex to discover the skill.
+The pinned Pi already implements Rex's **Program Status Protocol (OSC 7501)** natively: working, blocked (dialogs/login), done, error, and idle. Detection is automatic inside Rex. No extension, title scraping, polling daemon, or extra `PI_PROGRAM_STATUS` override is needed. Reports contain status/session labels, not prompts or model output.
 
 Check locally:
 
 ```sh
 rex version
 rex config check
-rex skill status --json
-rex skill show
 ```
 
 To inspect a specifically identified agent pane without reading its screen/history:

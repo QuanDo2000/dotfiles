@@ -96,69 +96,12 @@ test_pi_web_access_is_pinned() {
   fi
 }
 
-test_ai_delivery_policy_is_shared_and_finite() {
-  local delivery identity rendered_soul nix_bin username target status=0
-  delivery="$(<"$REPO_DIR/config/shared/ai/skills/github-pr-workflow/references/delivery-details.md")"
-  nix_bin="$(type -P nix)" || return
-  username="$("$nix_bin" eval --raw --file "$REPO_DIR/config/host.nix" username)" || return
-  if [[ "$(uname -s)" == Darwin ]]; then
-    target="darwinConfigurations.mac.config.home-manager.users.\"$username\""
-  else
-    target="homeConfigurations.\"$username@arch-server\".config"
-  fi
-  rendered_soul="$("$nix_bin" build --no-link --print-out-paths \
-    "path:$REPO_DIR#$target.home.file.\".hermes/SOUL.md\".source")" || return
-  python3 - "$REPO_DIR/config/shared/ai/AGENTS.md" \
-    "$REPO_DIR/config/shared/ai/SOUL.md" "$rendered_soul" <<'PY' || status=$?
-from pathlib import Path
-import sys
-
-agents, identity, soul = (Path(path).read_text(encoding="utf-8") for path in sys.argv[1:])
-header = "# Global Agent Instructions\n\n"
-sections = agents.split("\n## Skill Promotion\n")
-assert len(sections) == 2 and sections[0].startswith(header)
-expected = identity + "\n" + sections[0][len(header):]
-assert soul.rstrip("\n") == expected.rstrip("\n"), "Hermes policy composition differs"
-assert len(agents) < 2000, "Pi startup policy exceeds character limit"
-assert len(soul) < 2000, "Hermes startup policy exceeds character limit"
-PY
-  assert_equals "0" "$status"
-  # Shared authority and exact repository identities are the contract here.
-  # Exercise interpretation with tests/ai/instruction-scenarios.md, not prose greps.
-  for identity in github.com/QuanDo2000/dotfiles github.com/QuanDo2000/zmk-config github.com/QuanDo2000/chrome-puzzle-solver ssh://git@192.168.1.200:2222/quando/silly-cavern-odin.git; do
-    assert_contains "$delivery" "\`$identity\`"
-  done
-}
-
 test_pi_uses_upstream_quit_command() {
   local package
   package="$(<"$REPO_DIR/packages/pi-agent.nix")"
 
   assert_not_contains "$package" "dist/core/slash-commands.js"
   assert_not_contains "$package" "dist/modes/interactive/interactive-mode.js"
-}
-
-
-test_shared_agent_skills_use_vendored_pinned_sources() {
-  local pins windows
-  pins="$REPO_DIR/config/shared/ai/skills/sources.json"
-  windows="$(<"$REPO_DIR/dotfile.ps1")"
-
-  assert_equals "0" "$(jq '[to_entries[] | select(.key != "schemaVersion") | select((.value.commit | test("^[0-9a-f]{40}$") | not) or (.value.observedArchiveSha256 | test("^[0-9a-f]{64}$") | not))] | length' "$pins")"
-  for skill in systematic-debugging tdd; do
-    assert_file_exists "$REPO_DIR/config/shared/ai/skills/$skill/SKILL.md"
-  done
-  assert_not_contains "$windows" 'npx --yes skills add'
-}
-
-
-test_skill_retrospective_is_installed_cross_platform() {
-  local skill windows
-  skill="$REPO_DIR/config/shared/ai/skills/skill-retrospective/SKILL.md"
-  windows="$(<"$REPO_DIR/dotfile.ps1")"
-
-  assert_file_exists "$skill"
-  assert_contains "$windows" "'systematic-debugging', 'tdd', 'skill-retrospective'"
 }
 
 

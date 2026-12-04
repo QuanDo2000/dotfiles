@@ -118,7 +118,6 @@ test_pin_updater_keeps_security_checks() {
   assert_contains "$updater" 'repeated downloads differ'
   assert_contains "$updater" 'Mason registry GitHub digest mismatch'
   assert_contains "$updater" 'unexpected Mason registry archive entries'
-  assert_contains "$updater" 'member.issym() or member.islnk()'
   assert_contains "$updater" 'unsafe Pi extension lock entries'
   assert_contains "$updater" '"--no-audit"'
   assert_not_contains "$updater" 'shell=True'
@@ -352,11 +351,11 @@ assert "betterSqlite3" not in current
 assert version_checks == [repo]
 
 lock = json.loads(lock_path.read_text())
-lock["packages"]["node_modules/pi-memory"]["version"] = "0.4.1"
+lock["packages"]["node_modules/pi-web-access"]["version"] = "0.48.1"
 lock_path.write_text(json.dumps(lock) + "\n")
 current["releaseId"] = hashlib.sha256(lock_path.read_bytes()).hexdigest()
 release_path.write_text(json.dumps(current) + "\n")
-package["dependencies"]["pi-memory"] = "0.4.1"
+package["dependencies"]["pi-web-access"] = "0.48.1"
 (extensions / "package.json").write_text(json.dumps(package) + "\n")
 update_pins.npm_latest = lambda name: package["dependencies"][name]
 
@@ -364,87 +363,5 @@ update_pins.update_pi_extensions(repo)
 updated = json.loads(release_path.read_text())
 assert version_checks == [repo, repo]
 assert "betterSqlite3" not in updated
-PY
-}
-
-test_skill_pin_update_skips_staging_when_commits_are_current() {
-  PYTHONPATH="$REPO_DIR/scripts" TEST_TMPDIR="$TEST_TMPDIR" python3 - <<'PY' 2>>"$ERROR_FILE"
-import json
-import os
-from pathlib import Path
-import update_pins
-
-repo = Path(os.environ["TEST_TMPDIR"]) / "skills-repo"
-skills = repo / "config/shared/ai/skills"
-skills.mkdir(parents=True)
-metadata = {
-    "schemaVersion": 1,
-    "example": {
-        "repository": "https://github.com/example/example",
-        "commit": "a" * 40,
-        "path": "skills/example",
-        "license": "example.LICENSE",
-    },
-}
-(skills / "sources.json").write_text(json.dumps(metadata) + "\n")
-update_pins.git_head = lambda _: "a" * 40
-update_pins.shutil.copytree = lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("current skills should not be staged"))
-
-update_pins.update_skills(repo)
-PY
-}
-
-test_adapted_skill_pins_are_manual_and_preserve_all_bytes() {
-  PYTHONPATH="$REPO_DIR/scripts" REPO_ROOT="$REPO_DIR" TEST_TMPDIR="$TEST_TMPDIR" python3 - <<'PY' 2>>"$ERROR_FILE"
-import json
-import os
-import shutil
-from pathlib import Path
-import update_pins
-
-repo = Path(os.environ["TEST_TMPDIR"]) / "adapted-repo"
-skills = repo / "config/shared/ai/skills"
-shutil.copytree(Path(os.environ["REPO_ROOT"]) / "config/shared/ai/skills", skills)
-# Local/unmanaged additions must survive even when an upstream revision changes.
-(skills / "local-note.txt").write_text("keep me\n")
-before = {str(p.relative_to(skills)): p.read_bytes() for p in skills.rglob("*") if p.is_file()}
-update_pins.git_head = lambda _: "f" * 40
-update_pins.download_twice = lambda *_: (_ for _ in ()).throw(AssertionError("adapted skills must not auto-download or replace"))
-update_pins.update_skills(repo)
-assert before == {str(p.relative_to(skills)): p.read_bytes() for p in skills.rglob("*") if p.is_file()}
-metadata = json.loads((skills / "sources.json").read_text())
-assert metadata["superpowers"]["updateMode"] == "manual"
-# A typo must fail closed, not silently re-enable destructive refresh.
-metadata["superpowers"]["updateMode"] = "manul"
-(skills / "sources.json").write_text(json.dumps(metadata))
-try:
-    update_pins.update_skills(repo)
-except RuntimeError:
-    pass
-else:
-    raise AssertionError("unknown skill update mode accepted")
-PY
-}
-
-test_pin_updater_removes_excluded_skill_paths() {
-  PYTHONPATH="$REPO_DIR/scripts" TEST_TMPDIR="$TEST_TMPDIR" python3 - <<'PY' 2>>"$ERROR_FILE"
-import os
-from pathlib import Path
-import update_pins
-
-root = Path(os.environ["TEST_TMPDIR"]) / "skill"
-(root / "nested").mkdir(parents=True)
-(root / "README.md").touch()
-(root / "nested" / "fixture.md").touch()
-update_pins.remove_paths(root, ["README.md", "nested"])
-assert not (root / "README.md").exists()
-assert not (root / "nested").exists()
-
-try:
-    update_pins.remove_paths(root, ["../outside"])
-except RuntimeError:
-    pass
-else:
-    raise AssertionError("unsafe exclusion accepted")
 PY
 }

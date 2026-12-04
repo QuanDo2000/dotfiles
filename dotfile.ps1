@@ -376,8 +376,7 @@ function Sync-RexPackage {
     }
 
     Refresh-ProcessPath
-    $rex = Get-RexExecutable
-    Invoke-NativeChecked 'Rex Pi skill setup failed' { & $rex --autostart=false skill setup --agent pi }
+    $null = Get-RexExecutable
 }
 
 function UpgradeNativePackages {
@@ -1098,11 +1097,6 @@ function SyncPiConfigs {
         (Join-Path $seedDir 'codex-status.js') `
         (Join-Path $extensionDir 'codex-status.js') 'Pi direct config copy'
     Install-DirectoryWithRollback `
-        (Join-Path $seedDir 'autoresearch') `
-        (Join-Path $extensionDir 'autoresearch') `
-        @('index.ts', 'runtime.ts', 'safety.ts', 'git.ts', 'jj.ts', 'vcs.ts', 'metrics.ts', 'skill\SKILL.md') `
-        'Pi autoresearch extension'
-    Install-DirectoryWithRollback `
         (Join-Path $seedDir 'fast-mode') `
         (Join-Path $extensionDir 'fast-mode') `
         @('index.ts', 'core.ts') `
@@ -1111,19 +1105,6 @@ function SyncPiConfigs {
         $syncLock.Dispose()
     }
     Success "Finished syncing Pi configuration"
-}
-
-function SyncAiInstructions {
-    Info "Syncing shared agent instructions..."
-    if ($script:Dry) { return }
-
-    $source = Join-Path $script:DotfilesDir 'config\shared\ai\AGENTS.md'
-    foreach ($target in @(
-            (Join-Path $env:USERPROFILE '.pi\agent\AGENTS.md')
-        )) {
-        New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
-        Copy-FileWithRollback $source $target 'AI instructions copy'
-    }
 }
 
 function Assert-NoReparsePointPath($Path, $Label) {
@@ -1225,47 +1206,7 @@ function Install-DirectoryWithRollback($Source, $Destination, [string[]]$Require
     }
 }
 
-function Install-SkillDirectory($Source, $Destination, $PreserveBackupRoot = $null) {
-    Install-DirectoryWithRollback $Source $Destination @('SKILL.md') 'Vendored skill' $PreserveBackupRoot
-}
-
-function Move-RetiredSkill($Path, $BackupRoot) {
-    try {
-        $entry = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-    } catch [System.Management.Automation.ItemNotFoundException] {
-        return
-    }
-    if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Refusing to move unexpected retired skill path: $Path"
-    }
-    New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
-    $name = Split-Path -Path $Path -Leaf
-    $backup = Join-Path $BackupRoot "$name.backup.$([guid]::NewGuid().ToString('N'))"
-    Move-Item -LiteralPath $Path -Destination $backup -ErrorAction Stop
-}
-
-function InstallAiSkills {
-    Info "Installing shared agent skills..."
-    if ($script:Dry) { return }
-
-    $sourceRoot = Join-Path $script:DotfilesDir 'config\shared\ai\skills'
-    $targetRoot = Join-Path $env:USERPROFILE '.agents\skills'
-    $skills = @('systematic-debugging', 'tdd', 'skill-retrospective', 'github-code-review', 'github-pr-workflow', 'dotfiles-health-checks', 'agent-tool-benchmarking', 'agent-operations')
-    foreach ($skill in $skills) {
-        if ($skill -in @('systematic-debugging', 'skill-retrospective')) {
-            Install-SkillDirectory (Join-Path $sourceRoot $skill) (Join-Path $targetRoot $skill) (Join-Path $env:USERPROFILE '.agents\retired-skills')
-        } else {
-            Install-SkillDirectory (Join-Path $sourceRoot $skill) (Join-Path $targetRoot $skill)
-            Remove-Item -LiteralPath (Join-Path $env:USERPROFILE ".pi\agent\skills\$skill") -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    }
-    foreach ($skill in 'test-driven-development', 'unslop') {
-        Move-RetiredSkill (Join-Path $targetRoot $skill) (Join-Path $env:USERPROFILE '.agents')
-        Move-RetiredSkill (Join-Path $env:USERPROFILE ".pi\agent\skills\$skill") (Join-Path $env:USERPROFILE '.pi\agent\retired-skills')
-    }
-}
-
-# Install or update agent CLIs and their shared skills.
+# Install or update agent CLIs.
 function InstallAi {
     param([switch]$Update)
     Info "Installing agent CLIs..."
@@ -1279,10 +1220,7 @@ function InstallAi {
     if ($Update) {
         Invoke-NativeChecked "Pi extension reconciliation failed" { pi update --extensions }
     }
-    SyncAiInstructions
-    InstallAiSkills
-
-    Success "Finished installing agent CLIs and skills"
+    Success "Finished installing agent CLIs"
 }
 
 function Get-NeovimCommand {

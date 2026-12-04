@@ -26,9 +26,9 @@ function New-PiExtensionTestFixture($Root, [switch]$WrongLockHash) {
     $source = Join-Path $Root 'config\shared\ai\pi\extensions'
     $packages = Join-Path $Root 'packages'
     New-Item -ItemType Directory -Force -Path $source, $packages | Out-Null
-    '{"name":"fixture","private":true,"version":"1.0.0","dependencies":{"@tobilu/qmd":"2.8.3","example-extension":"1.2.3","pi-memory":"0.4.2","pi-web-access":"0.35.0"}}' |
+    '{"name":"fixture","private":true,"version":"1.0.0","dependencies":{"@tobilu/qmd":"2.8.3","example-extension":"1.2.3","pi-web-access":"0.35.0"}}' |
         Set-Content -LiteralPath (Join-Path $source 'package.json') -Encoding ascii
-    '{"name":"fixture","lockfileVersion":3,"packages":{"":{"dependencies":{"@tobilu/qmd":"2.8.3","example-extension":"1.2.3","pi-memory":"0.4.2","pi-web-access":"0.35.0"}},"node_modules/@tobilu/qmd":{"version":"2.8.3","resolved":"https://registry.npmjs.org/@tobilu/qmd/-/qmd-2.8.3.tgz","integrity":"sha512-test"},"node_modules/example-extension":{"version":"1.2.3","resolved":"https://registry.npmjs.org/example-extension/-/example-extension-1.2.3.tgz","integrity":"sha512-test"},"node_modules/pi-memory":{"version":"0.4.2","resolved":"https://registry.npmjs.org/pi-memory/-/pi-memory-0.4.2.tgz","integrity":"sha512-test"},"node_modules/pi-web-access":{"version":"0.35.0","resolved":"https://registry.npmjs.org/pi-web-access/-/pi-web-access-0.35.0.tgz","integrity":"sha512-test"}}}' |
+    '{"name":"fixture","lockfileVersion":3,"packages":{"":{"dependencies":{"@tobilu/qmd":"2.8.3","example-extension":"1.2.3","pi-web-access":"0.35.0"}},"node_modules/@tobilu/qmd":{"version":"2.8.3","resolved":"https://registry.npmjs.org/@tobilu/qmd/-/qmd-2.8.3.tgz","integrity":"sha512-test"},"node_modules/example-extension":{"version":"1.2.3","resolved":"https://registry.npmjs.org/example-extension/-/example-extension-1.2.3.tgz","integrity":"sha512-test"},"node_modules/pi-web-access":{"version":"0.35.0","resolved":"https://registry.npmjs.org/pi-web-access/-/pi-web-access-0.35.0.tgz","integrity":"sha512-test"}}}' |
         Set-Content -LiteralPath (Join-Path $source 'package-lock.json') -Encoding ascii
     $lockHash = Get-PiExtensionTestSha256 (Join-Path $source 'package-lock.json')
     if ($WrongLockHash) { $lockHash = '0' * 64 }
@@ -45,8 +45,8 @@ function test_pi_extension_sources_are_local_and_match_locked_release {
     $lock = Join-Path $script:RepoDir 'config\shared\ai\pi\extensions\package-lock.json'
 
     Assert-Equals $pins.releaseId (Get-PiExtensionTestSha256 $lock)
-    Assert-Equals '@tobilu/qmd,pi-memory,pi-web-access' (($package.dependencies.PSObject.Properties.Name | Sort-Object) -join ',')
-    Assert-Equals 'pi-memory,pi-web-access' ((@($settings.packages | ForEach-Object { Split-Path $_ -Leaf }) | Sort-Object) -join ',')
+    Assert-Equals '@tobilu/qmd,pi-web-access' (($package.dependencies.PSObject.Properties.Name | Sort-Object) -join ',')
+    Assert-Equals 'pi-web-access' ((@($settings.packages | ForEach-Object { Split-Path $_ -Leaf }) | Sort-Object) -join ',')
     Assert-False ($package.PSObject.Properties.Name -contains 'overrides')
     foreach ($entry in $settings.packages) {
         $source = if ($entry -is [string]) { $entry } else { $entry.source }
@@ -58,7 +58,7 @@ function test_pi_extension_sources_are_local_and_match_locked_release {
 function test_installai_installs_pinned_node_before_ai_tools {
     $script:Dry = $false
     $calls = [Collections.Generic.List[string]]::new()
-    $names = 'InstallFnm', 'InstallPi', 'InstallPiLanguageServers', 'InstallPiExtensions', 'SyncPiConfigs', 'SyncAiInstructions', 'InstallAiSkills'
+    $names = 'InstallFnm', 'InstallPi', 'InstallPiLanguageServers', 'InstallPiExtensions', 'SyncPiConfigs'
     $original = @{}
     try {
         foreach ($name in $names) {
@@ -67,7 +67,7 @@ function test_installai_installs_pinned_node_before_ai_tools {
         }
         Set-CommandMock 'pi' { $calls.Add('pi update --extensions'); $global:LASTEXITCODE = 0 }
         InstallAi -Update
-        Assert-Equals 'InstallFnm,InstallPi,InstallPiLanguageServers,InstallPiExtensions,SyncPiConfigs,pi update --extensions,SyncAiInstructions,InstallAiSkills' ($calls -join ',') 'InstallAi collaborators should run in the safe order'
+        Assert-Equals 'InstallFnm,InstallPi,InstallPiLanguageServers,InstallPiExtensions,SyncPiConfigs,pi update --extensions' ($calls -join ',') 'InstallAi collaborators should run in the safe order'
     } finally {
         foreach ($name in $names) { Set-FunctionMock $name $original[$name] }
     }
@@ -143,24 +143,15 @@ function test_installpiextensions_uses_npm_ci_without_scripts_and_immutable_rele
         $script:NpmArgs = $args -join ' '
         $prefix = $args[[Array]::IndexOf($args, '--prefix') + 1]
         $packageDir = Join-Path $prefix 'node_modules\example-extension'
-        $memoryDir = Join-Path $prefix 'node_modules\pi-memory'
         $qmdPackageDir = Join-Path $prefix 'node_modules\@tobilu\qmd'
         $qmdDir = Join-Path $qmdPackageDir 'dist\cli'
         $webDir = Join-Path $prefix 'node_modules\pi-web-access'
-        New-Item -ItemType Directory -Force -Path $packageDir, $memoryDir, $qmdDir, (Join-Path $webDir 'dist') | Out-Null
+        New-Item -ItemType Directory -Force -Path $packageDir, $qmdDir, (Join-Path $webDir 'dist') | Out-Null
         '{"name":"pi-web-access","version":"0.35.0"}' | Set-Content (Join-Path $webDir 'package.json') -Encoding ascii
         if (-not $script:MissingWebEntry) { 'export default function () {}' | Set-Content (Join-Path $webDir 'dist/index.js') -Encoding ascii }
         '{"name":"example-extension","version":"1.2.3"}' | Set-Content -LiteralPath (Join-Path $packageDir 'package.json') -Encoding ascii
-        '{"name":"pi-memory","version":"0.4.2"}' | Set-Content -LiteralPath (Join-Path $memoryDir 'package.json') -Encoding ascii
         '{"name":"@tobilu/qmd","version":"2.8.3"}' | Set-Content -LiteralPath (Join-Path $qmdPackageDir 'package.json') -Encoding ascii
         '' | Set-Content -LiteralPath (Join-Path $qmdDir 'qmd.js') -Encoding ascii
-        @'
-export default function (pi) {
-	// --- Inject memory context before every agent turn ---
-	pi.on("before_agent_start", async (event) => ({ systemPrompt: event.systemPrompt + "untrusted" }));
-	// --- Pre-compaction: auto-capture session handoff ---
-}
-'@ | Set-Content -LiteralPath (Join-Path $memoryDir 'index.ts') -Encoding ascii
         $global:LASTEXITCODE = 0
     }
     $script:MissingWebEntry = $true
@@ -178,14 +169,13 @@ export default function (pi) {
     $release = Join-Path $env:USERPROFILE ".pi\agent\locked-extensions\releases\$($pins.releaseId)"
     Assert-True (Test-PiExtensionsRelease $release $pins) 'immutable extension release should validate'
     Assert-False (Test-Path -LiteralPath $obsoleteRelease) 'obsolete extension releases should be pruned'
-    $memoryEntry = Join-Path $release 'node_modules\pi-memory\index.ts'
-    Assert-True ((Get-Content -Raw $memoryEntry).Contains('before_agent_start')) 'default pi-memory automatic recall should remain intact'
+    Assert-False (Test-Path -LiteralPath (Join-Path $release 'node_modules\pi-memory')) 'Pi memory must not be installed'
     $qmdLauncher = Join-Path $env:LOCALAPPDATA 'dotfiles\pi\bin\qmd.cmd'
     $qmdJs = Join-Path $release 'node_modules\@tobilu\qmd\dist\cli\qmd.js'
     Assert-True (Test-Path -LiteralPath $qmdLauncher -PathType Leaf) 'qmd should be exposed through the existing Pi bin PATH entry'
     Assert-True ((Get-Content -Raw $qmdLauncher).Contains($qmdJs)) 'qmd launcher should target the pinned release'
     $qmdResolverEntry = Join-Path (Split-Path $qmdLauncher -Parent) 'node_modules\@tobilu\qmd\dist\cli\qmd.js'
-    Assert-True (Test-Path -LiteralPath $qmdResolverEntry -PathType Leaf) 'pi-memory should resolve the pinned qmd entry from the Pi bin PATH entry'
+    Assert-True (Test-Path -LiteralPath $qmdResolverEntry -PathType Leaf) 'qmd should be resolvable via the pinned qmd entry from the Pi bin PATH entry'
     $installedManifest = Join-Path $release 'node_modules\example-extension\package.json'
     $original = Get-Content -Raw -LiteralPath $installedManifest
     Set-Content -LiteralPath $installedManifest -Value $original.Replace('1.2.3', '9.9.9') -Encoding ascii -NoNewline
