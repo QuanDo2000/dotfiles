@@ -258,17 +258,43 @@ def fake_run(*args, cwd=None):
 
 def fake_subprocess_run(args, **kwargs):
     commands.append(args)
-    if not any("require('config.sync').plugins(false)" in arg for arg in args):
-        (Path(kwargs["env"]["XDG_CONFIG_HOME"]) / "nvim/lazy-lock.json").write_text("{}\n")
-    return SimpleNamespace(returncode=0, stdout="", stderr="")
+    assert any("require('config.sync').refresh_plugins()" in arg for arg in args)
+    assert kwargs["env"]["DOTFILE_NVIM_SYNC"] == "1"
+    path = Path(kwargs["env"]["XDG_CONFIG_HOME"]) / "nvim/lazy-lock.json"
+    candidate = json.loads(path.read_text())
+    assert candidate == reviewed
+    if len(commands) == 1:
+        del candidate["nvim-treesitter"]
+        path.write_text(json.dumps(candidate))
+        return SimpleNamespace(returncode=0, stdout="", stderr="missing nvim-treesitter pin")
+    candidate["nvim-treesitter"]["commit"] = "a" * 40
+    path.write_text(json.dumps(candidate))
+    return SimpleNamespace(returncode=0, stdout="", stderr="DOTFILE_NEOVIM_PINS_OK\n")
 
 update_pins.run = fake_run
 update_pins.subprocess.run = fake_subprocess_run
-existing_pins = json.loads((repo / "config/shared/config/nvim/mason-tools.json").read_text())
+config = repo / "config/shared/config/nvim"
+lock_path = config / "lazy-lock.json"
+reviewed = json.loads(lock_path.read_text())
+existing_pins = json.loads((config / "mason-tools.json").read_text())
+
+def unexpected_mason_refresh():
+    raise AssertionError("Mason refresh must not run after a failed Neovim update")
+
+update_pins.latest_mason_pins = unexpected_mason_refresh
+try:
+    update_pins.update_neovim(repo)
+except RuntimeError as error:
+    assert "missing nvim-treesitter pin" in str(error)
+else:
+    raise AssertionError("exit zero without a completion marker must not publish pins")
+assert json.loads(lock_path.read_text()) == reviewed
+assert json.loads((config / "mason-tools.json").read_text()) == existing_pins
+
 update_pins.latest_mason_pins = lambda: existing_pins
 update_pins.update_neovim(repo)
-assert json.loads((repo / "config/shared/config/nvim/mason-tools.json").read_text()) == existing_pins
-assert any("require('config.sync').plugins(false)" in arg for arg in commands[0])
+assert json.loads((config / "mason-tools.json").read_text()) == existing_pins
+assert json.loads(lock_path.read_text())["nvim-treesitter"]["commit"] == "a" * 40
 
 update_pins.update_neovim = lambda _: (_ for _ in ()).throw(KeyError("plugin"))
 sys.argv = ["update_pins.py", "neovim", str(repo)]

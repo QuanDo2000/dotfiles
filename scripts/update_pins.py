@@ -646,6 +646,7 @@ def update_neovim(repo: Path) -> None:
         os.symlink(lazy.splitlines()[-1], lazy_root / "lazy.nvim")
         environment = os.environ.copy()
         environment.update({
+            "DOTFILE_NVIM_SYNC": "1",
             "XDG_CONFIG_HOME": str(config_home),
             "XDG_DATA_HOME": str(root / "data"),
             "XDG_STATE_HOME": str(root / "state"),
@@ -654,8 +655,8 @@ def update_neovim(repo: Path) -> None:
         result = subprocess.run(
             (
                 "nvim", "--headless",
-                "+lua require('config.sync').plugins(false)",
-                "+Lazy! update", "+qa",
+                "+lua require('config.sync').refresh_plugins(); print('DOTFILE_NEOVIM_PINS_OK')",
+                "+qa",
             ),
             cwd=repo,
             env=environment,
@@ -664,8 +665,9 @@ def update_neovim(repo: Path) -> None:
             stderr=subprocess.PIPE,
             timeout=600,
         )
-        if result.returncode:
-            die(f"Neovim plugin update failed: {result.stderr.strip()}")
+        output = f"{result.stdout}\n{result.stderr}".strip()
+        if result.returncode or "DOTFILE_NEOVIM_PINS_OK" not in output.splitlines():
+            die(f"Neovim plugin update did not complete: {output}")
         lock = json.loads((config / "lazy-lock.json").read_text(encoding="utf-8"))
 
     invalid = [name for name, value in lock.items() if not re.fullmatch(r"[0-9a-f]{40}", str(value.get("commit", "")))]
@@ -675,9 +677,9 @@ def update_neovim(repo: Path) -> None:
         f"  {json.dumps(name)}: {json.dumps(value, separators=(',', ': '))}"
         for name, value in lock.items()
     ) + "\n}\n"
-    atomic_text(lock_path, compact_lock)
     mason_path = repo / "config/shared/config/nvim/mason-tools.json"
     mason = latest_mason_pins()
+    atomic_text(lock_path, compact_lock)
     atomic_json(mason_path, mason)
     print(f"updated {len(lock)} Neovim plugin pins and {len(mason['tools'])} Mason tool pins")
 

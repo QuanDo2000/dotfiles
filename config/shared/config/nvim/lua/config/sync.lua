@@ -30,34 +30,76 @@ local function lazy_errors()
   if #errors > 0 then error("Lazy sync failed:\n" .. table.concat(errors, "\n")) end
 end
 
+local function validate_lock(contents, plugins)
+  local lock = vim.json.decode(table.concat(contents, "\n"))
+  if type(lock) ~= "table" then error("Invalid Neovim lockfile") end
+  for name, plugin in pairs(plugins) do
+    if plugin.enabled ~= false and plugin.url then
+      local entry = lock[name]
+      if type(entry) ~= "table" or type(entry.commit) ~= "string"
+        or #entry.commit ~= 40 or not entry.commit:match("^[0-9a-f]+$")
+        or type(entry.branch) ~= "string" or entry.branch == "" then
+        error("Missing or invalid Neovim lock pin for " .. name)
+      end
+      if plugin.branch and entry.branch ~= plugin.branch then
+        error("Neovim lock pin for " .. name .. " must use branch " .. plugin.branch .. ", not " .. entry.branch)
+      end
+    end
+  end
+  return lock
+end
+
+local function run_lazy(operation)
+  local Task = require("lazy.manage.task")
+  local spawn = Task.spawn
+  -- debt: Lazy 11.17.5 streams headless failures without marking task errors.
+  -- Remove this guard when the pinned Lazy propagates failed headless spawns.
+  Task.spawn = function(task, command, opts)
+    local success = spawn(task, command, opts)
+    if not success and not task:has_errors() then task:error("Native command failed") end
+    return success
+  end
+  local ok, err = pcall(function()
+    operation():wait()
+    lazy_errors()
+  end)
+  Task.spawn = spawn
+  if not ok then error(err, 0) end
+end
+
 function M.plugins(clean)
   local lazy = require("lazy")
-  local options = require("lazy.core.config").options
+  local config = require("lazy.core.config")
+  local options = config.options
   options.git = options.git or {}
   options.git.timeout = 600
   local lockfile = options.lockfile
   local reviewed_lock = vim.fn.readfile(lockfile, "b")
-  local Task = require("lazy.manage.task")
+  validate_lock(reviewed_lock, config.plugins)
   local function run(operation)
-    local spawn = Task.spawn
-    -- debt: Lazy 11.17.5 streams headless failures without marking task errors.
-    -- Remove this guard when the pinned Lazy propagates failed headless spawns.
-    Task.spawn = function(task, command, opts)
-      local success = spawn(task, command, opts)
-      if not success and not task:has_errors() then task:error("Native command failed") end
-      return success
-    end
-    local ok, err = pcall(function()
-      operation():wait()
-      lazy_errors()
-    end)
-    Task.spawn = spawn
+    local ok, err = pcall(run_lazy, operation)
     restore_lock(lockfile, reviewed_lock)
     if not ok then error(err, 0) end
   end
   run(function() return lazy.install({ wait = true, show = false, lockfile = true }) end)
   run(function() return lazy.restore({ wait = true, show = false }) end)
   if clean then run(function() return lazy.clean({ wait = true, show = false }) end) end
+end
+
+-- Only the disposable pin-refresh checkout may keep a new lock.
+function M.refresh_plugins()
+  M.plugins(false)
+  local config = require("lazy.core.config")
+  local path = config.options.lockfile
+  local reviewed_lock = vim.fn.readfile(path, "b")
+  local ok, err = pcall(function()
+    run_lazy(function() return require("lazy").update({ wait = true, show = false }) end)
+    validate_lock(vim.fn.readfile(path, "b"), config.plugins)
+  end)
+  if not ok then
+    restore_lock(path, reviewed_lock)
+    error(err, 0)
+  end
 end
 
 local function tools_installed()
@@ -164,7 +206,7 @@ end
 function M.runtime_complete()
   local ok, complete = pcall(function()
     local config = require("lazy.core.config")
-    local lock = vim.json.decode(table.concat(vim.fn.readfile(config.options.lockfile), "\n"))
+    local lock = validate_lock(vim.fn.readfile(config.options.lockfile, "b"), config.plugins)
     local windows, managed = vim.fn.has("win32") == 1, {}
     for name, entry in pairs(lock) do
       local platform_disabled = name == "lazy.nvim" and not windows
@@ -173,10 +215,6 @@ function M.runtime_complete()
         if not plugin_current(plugin, entry.commit) then return false end
         managed[vim.fs.basename(plugin.dir)] = true
       end
-    end
-    for name, plugin in pairs(config.plugins) do
-      local platform_disabled = name == "lazy.nvim" and not windows
-      if plugin.enabled ~= false and not platform_disabled and not lock[name] then return false end
     end
     if not windows then
       for name in vim.fs.dir(config.options.root) do

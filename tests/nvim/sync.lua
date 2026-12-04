@@ -1,9 +1,15 @@
 local module = assert(os.getenv("NVIM_SYNC_MODULE"), "NVIM_SYNC_MODULE missing")
 local calls = {}
-local plugins = { sample = { _ = { tasks = {} } } }
+local plugins = { sample = { url = "https://example.invalid/sample", branch = "main", _ = { tasks = {} } } }
 local lockfile = os.tmpname()
 local lazy_options = { lockfile = lockfile }
-vim.fn.writefile({ "reviewed" }, lockfile)
+local commit, next_commit = string.rep("a", 40), string.rep("b", 40)
+local function pin(branch, revision)
+  return vim.json.encode({ sample = { branch = branch, commit = revision } })
+end
+local reviewed = pin("main", commit)
+local candidate = pin("main", next_commit)
+vim.fn.writefile({ reviewed }, lockfile)
 local packages = {}
 local requested = {}
 local refresh_ok, refresh_calls = true, 0
@@ -23,7 +29,7 @@ end
 local lock = { lock = {}, _loaded = false }
 function lock.load()
   if lock._loaded then return end
-  lock.lock = { sample = vim.fn.readfile(lockfile)[1] }
+  lock.lock = vim.json.decode(vim.fn.readfile(lockfile)[1])
   lock._loaded = true
 end
 package.preload["lazy.manage.lock"] = function() return lock end
@@ -64,9 +70,14 @@ package.preload["lazy"] = function()
       assert(options.wait and options.show == false)
       local lazy_lock = require("lazy.manage.lock")
       lazy_lock.load()
-      assert(lazy_lock.lock.sample == "reviewed", "reviewed lock cache must be restored before Lazy restore")
+      assert(lazy_lock.lock.sample.commit == commit, "reviewed lock cache must be restored before Lazy restore")
       vim.fn.writefile({ "normalized" }, lockfile)
       return runner("restore")
+    end,
+    update = function(options)
+      assert(options.wait and options.show == false)
+      vim.fn.writefile({ candidate }, lockfile)
+      return runner("update")
     end,
     clean = function(options)
       assert(options.wait and options.show == false)
@@ -119,9 +130,16 @@ vim.fn.has = function(name)
 end
 
 local sync = dofile(module)
+for _, invalid in ipairs({ "{}", pin("master", commit), pin("main", "abcd") }) do
+  vim.fn.writefile({ invalid }, lockfile)
+  local ok, err = pcall(sync.plugins, true)
+  assert(not ok and tostring(err):find("sample", 1, true), "invalid pin must fail with the plugin name")
+  assert(#calls == 0, "invalid reviewed lock must fail before Lazy mutates anything")
+end
+vim.fn.writefile({ reviewed }, lockfile)
 sync.plugins(true)
 assert(vim.deep_equal(calls, { "install", "restore", "clean" }), "plugin sync must install, restore, then clean")
-assert(vim.fn.readfile(lockfile)[1] == "reviewed", "plugin sync must preserve reviewed lock")
+assert(vim.fn.readfile(lockfile)[1] == reviewed, "plugin sync must preserve reviewed lock")
 assert(task_module.spawn == native_spawn, "successful sync must restore native spawn")
 
 plugins.sample._.tasks = {
@@ -132,16 +150,24 @@ plugins.sample._.tasks = {
 }
 local ok, err = pcall(sync.plugins, false)
 assert(not ok and tostring(err):find("build exploded", 1, true), "Lazy task errors must fail sync")
-assert(vim.fn.readfile(lockfile)[1] == "reviewed", "failed plugin sync must preserve reviewed lock")
+assert(vim.fn.readfile(lockfile)[1] == reviewed, "failed plugin sync must preserve reviewed lock")
 plugins.sample._.tasks = {}
 assert(task_module.spawn == native_spawn, "task failure must restore native spawn")
 spawn_failure = true
 ok, err = pcall(sync.plugins, false)
 assert(not ok and tostring(err):find("Native command failed", 1, true), "false native spawn result must fail sync")
 assert(task_module.spawn == native_spawn, "native failure must restore native spawn")
-assert(vim.fn.readfile(lockfile)[1] == "reviewed", "native failure must preserve reviewed lock")
+assert(vim.fn.readfile(lockfile)[1] == reviewed, "native failure must preserve reviewed lock")
 spawn_failure = false
 plugins.sample._.tasks = {}
+
+candidate = "{}"
+ok, err = pcall(sync.refresh_plugins)
+assert(not ok and tostring(err):find("sample", 1, true), "a dropped candidate pin must fail refresh")
+assert(vim.fn.readfile(lockfile)[1] == reviewed, "rejected candidate must leave the reviewed lock intact")
+candidate = pin("main", next_commit)
+sync.refresh_plugins()
+assert(vim.fn.readfile(lockfile)[1] == candidate, "a valid refresh must retain the candidate lock")
 
 sync.tools()
 for name, version in pairs(tool_pins) do
@@ -201,19 +227,19 @@ for _, name in ipairs(required_parsers) do assert(installed_parsers[name], name 
 lazy_options.root = vim.fn.tempname()
 plugins.sample.dir = lazy_options.root .. "/sample"
 vim.fn.mkdir(plugins.sample.dir, "p")
-vim.fn.writefile({ '{"sample":{"commit":"abc"}}' }, lockfile)
+vim.fn.writefile({ reviewed }, lockfile)
 local system = vim.system
 vim.system = function(command)
   return {
     wait = function()
-      if command[#command] == "HEAD" then return { code = 0, stdout = "abc\n" } end
+      if command[#command] == "HEAD" then return { code = 0, stdout = commit .. "\n" } end
       return { code = 0, stdout = "" }
     end,
   }
 end
 is_windows = false
 assert(sync.runtime_complete(), "matching plugins, tools, and parsers must be current")
-plugins.unlocked = { dir = lazy_options.root .. "/unlocked" }
+plugins.unlocked = { url = "https://example.invalid/unlocked", dir = lazy_options.root .. "/unlocked" }
 assert(not sync.runtime_complete(), "enabled plugin missing from lock must make runtime stale")
 plugins.unlocked = nil
 vim.fn.writefile({ "stale" }, parser_info_dir .. "/lua.revision")

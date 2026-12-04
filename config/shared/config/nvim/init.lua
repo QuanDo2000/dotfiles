@@ -355,6 +355,7 @@ local plugins = {
   },
   {
     "nvim-treesitter/nvim-treesitter",
+    branch = "main",
     lazy = vim.env.DOTFILE_NVIM_SYNC == "1",
     build = function() require("config.sync").parsers(false) end,
     config = function()
