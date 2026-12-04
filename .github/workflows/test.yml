@@ -16,20 +16,72 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CI_PUSH_BEFORE: ${{ github.event.before }}
+
 jobs:
-  # Security-pinned Node overrides build from source on hosted runners.
-  # Give Nix jobs a bounded cold-build budget; keep all tests enabled.
+  platform-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_macos: ${{ steps.plan.outputs.run_macos }}
+      run_windows: ${{ steps.plan.outputs.run_windows }}
+      run_nix: ${{ steps.plan.outputs.run_nix }}
+      run_pins: ${{ steps.pins.outputs.run }}
+      docs_only: ${{ steps.plan.outputs.docs_only }}
+      docs_checked: ${{ steps.docs.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Decide whether macOS and Windows are required
+        id: plan
+        shell: bash
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ./scripts/ci-native-builds.sh platform-jobs >> "$GITHUB_OUTPUT"
+      - name: Validate documentation
+        id: docs
+        if: ${{ steps.plan.outputs.docs_only == 'true' }}
+        shell: bash
+        env:
+          DOCS_BASE: ${{ steps.plan.outputs.docs_base }}
+        run: |
+          [[ "$DOCS_BASE" =~ ^[0-9a-f]{40}$ ]]
+          git diff --check "$DOCS_BASE" HEAD --
+          python3 scripts/check_docs.py
+      - name: Check macOS release-pin test inputs
+        id: pins
+        if: ${{ steps.plan.outputs.run_macos != 'false' }}
+        shell: bash
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ./scripts/ci-native-builds.sh macos-pins >> "$GITHUB_OUTPUT"
+
+  # Give Nix jobs a bounded cold-build budget on hosted runners.
   bash-macos:
+    needs: platform-plan
+    if: ${{ github.event_name == 'schedule' || needs.platform-plan.outputs.run_macos != 'false' }}
     runs-on: macos-26
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # Includes the base parent of the PR merge commit.
+
+      - name: Check macOS Rex build inputs
+        id: native
+        shell: bash
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ./scripts/ci-native-builds.sh macos >> "$GITHUB_OUTPUT"
 
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
 
-      # Verify the proprietary bundle before installing Cachix's upload hook.
-      # Do not redistribute Rex or its DMG through our public binary cache.
-      - name: Verify Rex package
+      # On cache-writing runs, verify the proprietary bundle before installing
+      # Cachix's upload hook. PR/push runs are read-only and verify Rex in parallel.
+      - name: Verify Rex package before enabling cache uploads
+        if: ${{ github.event_name == 'schedule' }}
         run: nix build .#rex --no-link --print-build-logs
 
       - uses: cachix/cachix-action@5f2d7c5294214f71b873db4b969586b980625e71 # v17
@@ -41,31 +93,65 @@ jobs:
 
       - name: Run macOS checks in parallel
         shell: bash
+        env:
+          RUN_MAC_REX: ${{ steps.native.outputs.run }}
+          RUN_MAC_PINS: ${{ needs.platform-plan.outputs.run_pins }}
         run: |
-          (TIMEFORMAT="::notice::macOS portability including environment: %3R seconds"; time nix develop .#ci -c bash ./tests/bash/runner.sh test_cli.sh test_doctor.sh test_mac_install.sh test_tmux.sh test_release_pins.sh) &
+          (TIMEFORMAT="::notice::macOS portability including environment: %3R seconds"; time nix shell .#ci-portability-tools -c bash ./scripts/check_macos_portability.sh) &
           tests_pid=$!
-          (TIMEFORMAT="::notice::nix-darwin evaluation: %3R seconds"; time nix eval --raw .#darwinConfigurations.mac.system.drvPath) &
-          darwin_pid=$!
-          (TIMEFORMAT="::notice::macOS package builds: %3R seconds"; time nix build .#pi-extensions --no-link --print-build-logs) &
-          packages_pid=$!
+          # Repeat the Pi extension build on scheduled macOS runs to retain
+          # native coverage and warm the binary cache.
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            (TIMEFORMAT="::notice::macOS Pi extension build: %3R seconds"; time nix build .#pi-extensions --no-link --print-build-logs) &
+            packages_pid=$!
+          elif [[ "${RUN_MAC_REX:-}" != false ]]; then
+            (TIMEFORMAT="::notice::Rex package verification: %3R seconds"; time nix build .#rex --no-link --print-build-logs) &
+            rex_pid=$!
+          fi
 
           status=0
+          if [[ -n "${rex_pid:-}" ]]; then
+            wait "$rex_pid" || { echo "::error::Rex package verification failed"; status=1; }
+          fi
           wait "$tests_pid" || { echo "::error::macOS portability tests failed"; status=1; }
-          wait "$darwin_pid" || { echo "::error::nix-darwin evaluation failed"; status=1; }
-          wait "$packages_pid" || { echo "::error::macOS package builds failed"; status=1; }
+          if [[ -n "${packages_pid:-}" ]]; then
+            wait "$packages_pid" || { echo "::error::macOS package builds failed"; status=1; }
+          fi
           exit "$status"
 
   powershell:
+    needs: platform-plan
+    if: ${{ github.event_name == 'schedule' || needs.platform-plan.outputs.run_windows != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Check Windows Pi integration inputs
+        id: native
+        shell: bash
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ./scripts/ci-native-builds.sh windows >> "$GITHUB_OUTPUT"
+
+      - name: Check Windows Neovim integration inputs
+        id: neovim
+        shell: bash
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ./scripts/ci-native-builds.sh windows-neovim >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: ${{ steps.native.outputs.run != 'false' }}
         with:
           node-version: 26.14.0
+          cache: npm
+          cache-dependency-path: config/shared/ai/pi/extensions/package-lock.json
 
       - name: Install Neovim
+        if: ${{ steps.neovim.outputs.run != 'false' }}
         shell: pwsh
         run: |
           $wingetNvim = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\nvim.exe'
@@ -79,17 +165,45 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File ./tests/powershell/runner.ps1
       - name: Pi extension integration
+        if: ${{ steps.native.outputs.run != 'false' }}
         shell: pwsh
-        run: pwsh -NoProfile -File ./tests/powershell/integration_pi_extensions.ps1
+        env:
+          NPM_CONFIG_PREFER_OFFLINE: 'true'
+        run: |
+          # Keep setup-node's restored cache before redirecting the test profile.
+          $cache = & npm config get cache | Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($cache)) { throw 'Could not resolve npm cache' }
+          $env:NPM_CONFIG_CACHE = $cache.Trim()
+
+          # Hosted Windows runners unpack much faster on the runner temp volume.
+          $root = Join-Path $env:RUNNER_TEMP "dotfiles-pi-$([guid]::NewGuid().ToString('N'))"
+          $env:USERPROFILE = Join-Path $root 'home'
+          $env:LOCALAPPDATA = Join-Path $root 'local'
+          New-Item -ItemType Directory -Force -Path $env:USERPROFILE, $env:LOCALAPPDATA | Out-Null
+          pwsh -NoProfile -File ./tests/powershell/integration_pi_extensions.ps1
+          exit $LASTEXITCODE
       - name: Neovim integration
+        if: ${{ steps.neovim.outputs.run != 'false' }}
         shell: pwsh
         run: pwsh -NoProfile -File ./tests/powershell/integration_neovim.ps1
 
   bash-linux:
+    needs: platform-plan
+    if: ${{ github.event_name == 'schedule' || needs.platform-plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Check Neovim integration inputs
+        id: native
+        if: ${{ github.event_name == 'schedule' || needs.platform-plan.outputs.run_nix != 'false' }}
+        shell: bash
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ./scripts/ci-native-builds.sh neovim >> "$GITHUB_OUTPUT"
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
 
@@ -99,38 +213,48 @@ jobs:
           authToken: ${{ github.event_name == 'schedule' && secrets.CACHIX_AUTH_TOKEN || '' }}
           skipPush: ${{ github.event_name != 'schedule' }}
 
+      # Among candidates that run Bash, only Windows-only changes skip Nix.
+      - name: Run Windows cross-platform Bash checks
+        if: ${{ github.event_name != 'schedule' && needs.platform-plan.outputs.run_nix == 'false' }}
+        run: nix shell .#ci-windows-bash-tools -c bash ./tests/bash/runner.sh test_ssh_signing_config.sh test_ci.sh
+
       - name: Run Linux checks in parallel
+        if: ${{ github.event_name == 'schedule' || needs.platform-plan.outputs.run_nix != 'false' }}
+        env:
+          DOTFILE_NEOVIM_TEST_SYNC: ${{ steps.native.outputs.run }}
+          DOTFILE_CI_PI_IN_NIX_JOB: '1'
         run: |
           # shellcheck disable=SC2016
-          nix develop . -c bash -c '
+          nix develop .#bash-ci -c bash -c '
             echo "::notice::Linux check environment ready"
             (TIMEFORMAT="::notice::ShellCheck: %3R seconds"; time shellcheck -S warning -e SC1090,SC1091,SC2034,SC2088,SC2120 dotfile scripts/*.sh tests/bash/*.sh) &
             shellcheck_pid=$!
 
-            core_tests=()
-            for test in ./tests/bash/test_*.sh; do
-              case "$test" in
-                */test_neovim.sh | */test_home_profiles.sh) ;;
-                *) core_tests+=("${test##*/}") ;;
-              esac
-            done
-            (TIMEFORMAT="::notice::Linux Neovim and profile tests: %3R seconds"; time DOTFILE_NEOVIM_TEST_CACHE=false bash ./tests/bash/runner.sh test_neovim.sh test_home_profiles.sh) &
-            profiles_pid=$!
-            (TIMEFORMAT="::notice::Linux core tests: %3R seconds"; time bash ./tests/bash/runner.sh "${core_tests[@]}") &
-            core_pid=$!
+            (TIMEFORMAT="::notice::Linux Bash tests: %3R seconds"; time DOTFILE_NEOVIM_TEST_CACHE=false bash ./scripts/check_bash.sh) &
+            tests_pid=$!
 
             status=0
             wait "$shellcheck_pid" || { echo "::error::ShellCheck failed"; status=1; }
-            wait "$profiles_pid" || { echo "::error::Linux Neovim or profile tests failed"; status=1; }
-            wait "$core_pid" || { echo "::error::Linux core tests failed"; status=1; }
+            wait "$tests_pid" || { echo "::error::Linux Bash tests failed"; status=1; }
             exit "$status"
           '
 
   nix:
+    needs: platform-plan
+    if: ${{ github.event_name == 'schedule' || needs.platform-plan.outputs.run_nix != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Check Linux package and runtime test inputs
+        id: packages
+        shell: bash
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ./scripts/ci-native-builds.sh linux-packages >> "$GITHUB_OUTPUT"
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
 
@@ -143,13 +267,27 @@ jobs:
       - name: Run flake check
         run: nix flake check --no-build --all-systems
 
+      # Pure evaluation does not require native macOS hardware.
+      - name: Evaluate nix-darwin system
+        run: nix eval --raw .#darwinConfigurations.mac.system.drvPath
+
       - name: Build custom packages
+        if: ${{ steps.packages.outputs.run != 'false' }}
         run: nix build .#obsidian-headless .#pi-agent .#pi-extensions --no-link --print-build-logs
+
+      - name: Test Pi runtime with the package just built
+        if: ${{ steps.packages.outputs.run != 'false' }}
+        run: |
+          files=(test_pi_auth.sh)
+          if [[ -f tests/bash/test_fast_mode.sh ]]; then
+            files+=(test_fast_mode.sh)
+          fi
+          nix shell .#pi-agent .#nodejs -c bash ./tests/bash/runner.sh "${files[@]}"
 
   required-ci:
     # Keep this name stable: main's required status check uses it.
     name: Required CI
-    needs: [bash-linux, bash-macos, powershell, nix]
+    needs: [platform-plan, bash-linux, bash-macos, powershell, nix]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -164,10 +302,23 @@ jobs:
           import os
 
           jobs = json.loads(os.environ['JOB_RESULTS'])
+          plan = jobs.get("platform-plan", {})
+          skips = set()
           failed = False
-          for job in ("bash-linux", "bash-macos", "powershell", "nix"):
+          if os.environ["GITHUB_EVENT_NAME"] in ("push", "pull_request") and plan.get("result") == "success":
+              outputs = plan.get("outputs", {})
+              for job, output in (("bash-macos", "run_macos"), ("powershell", "run_windows"), ("nix", "run_nix")):
+                  if outputs.get(output) == "false":
+                      skips.add(job)
+              if outputs.get("docs_only") == "true":
+                  skips.add("bash-linux")
+                  if outputs.get("docs_checked") != "success":
+                      print("Expected documentation validation to pass before skipping platform jobs")
+                      failed = True
+          for job in ("platform-plan", "bash-linux", "bash-macos", "powershell", "nix"):
+              expected = "skipped" if job in skips else "success"
               actual = jobs.get(job, {}).get("result")
-              print(f"{job}: {actual} (expected success)")
-              failed |= actual != "success"
+              print(f"{job}: {actual} (expected {expected})")
+              failed |= actual != expected
           raise SystemExit(int(failed))
           PY

@@ -214,6 +214,10 @@ test_raw_neovim_parse_only_does_not_require_installed_plugins() {
 
 test_raw_neovim_headless_config() {
   is_windows_bash && return 0
+  if [[ "${DOTFILE_NEOVIM_TEST_SYNC:-}" == false ]]; then
+    printf 'SKIP: networked Neovim plugin sync (inputs unchanged in CI)\n'
+    return 0
+  fi
   local data source_lazy output status lock_hash cache_base cache_root cached_plugins marker lazy_dir lazy_package bigfile
   data="$(mktemp -d)"
   source_lazy="${LAZY_NVIM_PATH:-$ORIG_HOME/.local/share/nvim/site/pack/hm/start/lazy.nvim}"

@@ -47,7 +47,7 @@
         config.allowUnfree = true;
         inherit overlays;
       };
-      devShell = pkgs: pkgs.mkShell {
+      devShell = pkgs: { bashCI ? false }: (if bashCI then pkgs.mkShellNoCC else pkgs.mkShell) {
         LAZY_NVIM_PATH = "${pkgs.vimPlugins.lazy-nvim}";
         packages = with pkgs; [
           coreutils
@@ -57,7 +57,6 @@
           jujutsu
           neovim
           nodejs
-          pi-agent
           (python3.withPackages (packages: [ packages.pyyaml ]))
           rclone
           shellcheck
@@ -65,7 +64,7 @@
           tmux
           unzip
           zsh
-        ];
+        ] ++ lib.optional (!bashCI) pi-agent;
       };
       ciShell = pkgs: pkgs.mkShellNoCC {
         LAZY_NVIM_PATH = "${pkgs.vimPlugins.lazy-nvim}";
@@ -92,6 +91,24 @@
       packages.x86_64-linux.pi-agent = linuxPkgs.pi-agent;
       packages.x86_64-linux.pi-extensions = linuxPkgs.pi-extensions;
       packages.x86_64-linux.prefetch-npm-deps = linuxPkgs.prefetch-npm-deps;
+      packages.x86_64-linux.ci-windows-bash-tools = linuxPkgs.symlinkJoin {
+        name = "dotfiles-ci-windows-bash-tools";
+        paths = with linuxPkgs; [
+          jq
+          jujutsu
+          (python3.withPackages (packages: [ packages.pyyaml ]))
+        ];
+      };
+      packages.aarch64-darwin.ci-portability-tools = darwinPkgs.symlinkJoin {
+        name = "dotfiles-ci-portability-tools";
+        paths = with darwinPkgs; [
+          bash
+          coreutils
+          gnused
+          neovim
+          tmux
+        ];
+      };
       packages.aarch64-darwin.pi-extensions = darwinPkgs.pi-extensions;
       packages.aarch64-darwin.rex = darwinPkgs.rex;
       packages.aarch64-darwin.nodejs = darwinPkgs.nodejs;
@@ -175,9 +192,10 @@
         program = "${nix-darwin.packages.aarch64-darwin.darwin-rebuild}/bin/darwin-rebuild";
       };
 
-      devShells.x86_64-linux.default = devShell linuxPkgs;
+      devShells.x86_64-linux.default = devShell linuxPkgs { };
+      devShells.x86_64-linux.bash-ci = devShell linuxPkgs { bashCI = true; };
       devShells.x86_64-linux.ci = ciShell linuxPkgs;
-      devShells.aarch64-darwin.default = devShell darwinPkgs;
+      devShells.aarch64-darwin.default = devShell darwinPkgs { };
       devShells.aarch64-darwin.ci = ciShell darwinPkgs;
     };
 }

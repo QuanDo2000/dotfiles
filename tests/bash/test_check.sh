@@ -61,7 +61,9 @@ SH
 
 test_check_script_runs_repo_verification() {
   _check_fixture
-  assert_exit_code 0 env -u DOTFILE_CHECK_IN_DEV_SHELL PATH="$CHECK_ROOT/bin:$PATH" bash "$CHECK_ROOT/scripts/check.sh"
+  # Exercise the complete gate while holding Bash until independent Nix work starts.
+  assert_exit_code 0 env -u DOTFILE_CHECK_IN_DEV_SHELL CHECK_SYNC=1 PATH="$CHECK_ROOT/bin:$PATH" bash "$CHECK_ROOT/scripts/check.sh"
+  assert_file_exists "$CHECK_ROOT/nix-started"
   local calls
   calls="$(<"$CHECK_CALLS")"
   assert_contains "$calls" "nix shell path:$CHECK_ROOT#check-nix -c nix develop path:$CHECK_ROOT -c"
@@ -84,11 +86,6 @@ test_check_script_runs_repo_verification() {
   while IFS= read -r lint_file; do
     assert_equals 1 "$(grep -Fxc "shellcheck -S warning -e SC1090,SC1091,SC2034,SC2088,SC2120 $lint_file" "$CHECK_CALLS")"
   done <<< "$lint_files"
-
-  # A source-independent Nix stage must start before the blocked Bash stage
-  # finishes. The old Bash-before-post barrier times out with 91 here.
-  assert_exit_code 0 env -u DOTFILE_CHECK_IN_DEV_SHELL CHECK_SYNC=1 PATH="$CHECK_ROOT/bin:$PATH" bash "$CHECK_ROOT/scripts/check.sh"
-  assert_file_exists "$CHECK_ROOT/nix-started"
 }
 
 test_check_script_fails_closed_when_check_runtime_is_unavailable() {
@@ -292,7 +289,14 @@ with tempfile.TemporaryDirectory() as directory:
 
     child_file = root / 'child'
     slow = root / 'test_slow.sh'
-    slow.write_text(f'test_body() {{ sleep 30 & printf "%s\\n" "$!" > "{child_file}"; wait "$!"; }}\n')
+    slow.write_text(f'''test_body() {{
+  sleep 30 &
+  local child=$!
+  printf '%s\\n' "$child" > "{child_file}.tmp"
+  mv "{child_file}.tmp" "{child_file}"
+  wait "$child"
+}}
+''')
     for mode in ('file-timeout', 'total-timeout', 'cancel'):
         cancel = mode == 'cancel'
         child_file.unlink(missing_ok=True)
@@ -314,6 +318,7 @@ with tempfile.TemporaryDirectory() as directory:
             reason = {'file-timeout': 'test-file timeout', 'total-timeout': 'overall test-job deadline',
                       'cancel': 'interrupted'}[mode]
             assert reason in stderr, stderr
+            assert child_file.is_file(), f'{mode}: worker did not publish its PID before cleanup'
             child = int(child_file.read_text())
             state = subprocess.run(['ps', '-p', str(child), '-o', 'stat='],
                                    capture_output=True, text=True, timeout=3).stdout.strip()
@@ -329,7 +334,8 @@ with tempfile.TemporaryDirectory() as directory:
     leaf = root / 'leaf.py'
     leaf.write_text('import os,pathlib,signal,time\n'
                     'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
-                    f'pathlib.Path({str(child_file)!r}).write_text(str(os.getpid()))\n'
+                    f'p=pathlib.Path({str(child_file)!r}); t=p.with_suffix(".tmp")\n'
+                    't.write_text(str(os.getpid())); t.replace(p)\n'
                     'time.sleep(30)\n')
     parent = root / 'parent.py'
     parent.write_text('import subprocess,sys\n'

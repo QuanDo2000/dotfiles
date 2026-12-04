@@ -300,9 +300,26 @@ for its dev-shell entry and child checks. It does not replace the host's Lix/Nix
 profile or daemon. A missing client is realized through the normal Nix store;
 selection failure aborts the gate rather than silently changing backends.
 
-Dotfile setup does not install AI instruction files or skills. Existing local
-copies on other machines are not removed by setup. Pi configuration and tools
-remain managed; chat sessions and credentials remain native.
+When the Nix job runs, it evaluates the flake and nix-darwin system. Linux
+builds its custom Obsidian/Pi packages and runs the Pi runtime tests when
+their inputs change, on scheduled runs, or when the comparison is unavailable.
+macOS builds the Pi extensions package on scheduled runs. The macOS Rex build,
+Windows Pi installation smoke test, and Linux Neovim networked plugin sync
+run when their inputs change
+against the PR base or `main` on a delivery push. They also run on the schedule
+or when no comparison base is available. Windows sets up Node only for the
+real Pi installation test, which is scoped to the Windows installer, Pi
+extension sources and release pin, and its test inputs. For verified, nonempty diffs restricted to
+`README.md` and Markdown under `docs/`, CI checks whitespace, local Markdown
+link targets, and the README installer instructions without starting platform
+jobs. Windows-only changes (`dotfile.ps1`, `config/windows/`, `tests/powershell/`)
+skip macOS and Nix and run only the Git signing and CI contract Bash tests.
+Windows changes mixed with Markdown skip only macOS. Mac-only changes (`config/darwin.nix`, `config/mac/`) skip
+Windows. Changes confined to `config/arch-server/`, `config/nixos/`, and
+`config/nixos-wsl/` skip macOS and Windows but retain Linux Bash and Nix.
+Scheduled runs and unverifiable diffs still require all platforms. Release-pin
+tests run on Linux every time; the macOS repeat and Windows Neovim integration
+run when their inputs change, on the schedule, or when the comparison is unavailable.
 
 ### Pi provider login (Mac and Windows)
 

@@ -287,7 +287,7 @@ test_python_pin_batch_uses_one_nix_develop_and_preserves_order() {
 
 test_all_dependency_pin_updaters_dry_run_without_network() {
   DRY=true
-  curl() { return 99; }
+  curl() { printf 'Unexpected curl in dry-run mode\n' >> "$ERROR_FILE"; return 99; }
   git() { return 99; }
   npm() { return 99; }
 
@@ -295,8 +295,10 @@ test_all_dependency_pin_updaters_dry_run_without_network() {
   output="$(_update_all_dependency_pins 2>&1)" || status=$?
 
   assert_equals "0" "$status"
+  assert_contains "$output" "Would update Pi package from the latest npm release"
+  assert_contains "$output" "Would update Obsidian Headless package from the latest npm release"
   for label in \
-    "Nix installer" "Pi package" "Obsidian Headless" \
+    "Nix installer" \
     "Pi extension closure" "WebCord" "Anki Zoom" \
     "FiraCode Nerd Font" "Neovim plugins"; do
     assert_contains "$output" "$label"
@@ -1112,21 +1114,6 @@ EOF
   unset -f curl nix nix-instantiate tar
 }
 
-test_update_pi_release_package_dry_run_skips_network() {
-  DRY=true
-  curl() {
-    echo "curl should not run in dry-run mode" >> "$ERROR_FILE"
-    return 1
-  }
-
-  local output
-  output=$(_update_pi_release_package 2>&1)
-
-  assert_contains "$output" "Would update Pi package from the latest npm release"
-
-  unset -f curl
-}
-
 test_update_obsidian_headless_package_skips_transaction_when_current() {
   DRY=false
   mkdir -p "$DOTFILES_DIR/packages"
@@ -1330,19 +1317,4 @@ test_obsidian_headless_generates_lock_when_archive_omits_it() {
   assert_equals "3" "$(jq -r .lockfileVersion "$lock")"
   assert_contains "$(<"$TEST_TMPDIR/npm-lock-command")" "--no-audit"
   unset -f curl tar nix
-}
-
-test_update_obsidian_headless_package_dry_run_skips_network() {
-  DRY=true
-  curl() {
-    echo "curl should not run in dry-run mode" >> "$ERROR_FILE"
-    return 1
-  }
-
-  local output
-  output=$(_update_obsidian_headless_package 2>&1)
-
-  assert_contains "$output" "Would update Obsidian Headless package from the latest npm release"
-
-  unset -f curl
 }
