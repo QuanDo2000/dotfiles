@@ -1,6 +1,6 @@
 {
-  "registryVersion": "2026-12-04-sinful-area",
-  "registrySha256": "e70ed5e13eadf5beddfc802704496b2590122617af5345b2cbff8bb281fcf113",
+  "registryVersion": "2026-12-05-annual-corn",
+  "registrySha256": "589a4ea42958320f57ac144fb1dd045acb571058e895827b05567f00357c2dd8",
   "tools": {
     "json-lsp": "4.10.0",
     "lua-language-server": "3.19.2",
