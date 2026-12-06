@@ -4,8 +4,11 @@ See the [quick start](../README.md#windows) for installation. WinGet installs
 packages and the pinned FiraCode Nerd Font; no extra package manager is required.
 If WinGet is missing, install or update **App Installer** in the Microsoft Store.
 
-If `RemoteSigned` blocks the downloaded bootstrap, review the file and run
-`Unblock-File -LiteralPath "$HOME\Downloads\bootstrap.ps1"` before retrying.
+If your execution policy is `Restricted`, you can open a temporary session with
+`powershell.exe -NoProfile -ExecutionPolicy RemoteSigned` and retry the quick start.
+If `RemoteSigned` blocks the downloaded script, download and review
+[`bootstrap.ps1`](../scripts/bootstrap.ps1) separately, then run
+`Unblock-File -LiteralPath "$HOME\Downloads\bootstrap.ps1"` before running it.
 If an organization manages your execution policy, follow its script-signing rules.
 
 ## Rust toolchain
