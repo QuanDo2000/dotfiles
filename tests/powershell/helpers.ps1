@@ -76,6 +76,8 @@ function Try-Skip-If-No-Symlink-Privilege {
 
 # Reset all $script:* state owned by dotfile.ps1 to defaults.
 function Reset-DotfileState {
+    # Fixtures may point the launcher at a temporary checkout that is deleted on teardown.
+    $script:DotfilesDir = $script:RepoDir
     $script:Dry = $false
     $script:Quiet = $false
     $script:Force = $false
