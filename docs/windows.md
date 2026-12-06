@@ -1,0 +1,76 @@
+# Windows setup and operation
+
+See the [quick start](../README.md#windows) for installation. WinGet installs
+packages and the pinned FiraCode Nerd Font; no extra package manager is required.
+If WinGet is missing, install or update **App Installer** in the Microsoft Store.
+
+If `RemoteSigned` blocks the downloaded bootstrap, review the file and run
+`Unblock-File -LiteralPath "$HOME\Downloads\bootstrap.ps1"` before retrying.
+If an organization manages your execution policy, follow its script-signing rules.
+
+## Rust toolchain
+
+WinGet installs Rust through `Rustlang.Rustup`. A fresh install selects stable;
+a full `dotfile.ps1 update` refreshes stable without changing an existing Rustup
+default or project override. `doctor` checks that `rustc`, `cargo`,
+`rustfmt`, and Clippy run, not which channel is active. To select stable for
+your user explicitly, run `rustup default stable`.
+Building native Windows targets also needs the MSVC C++ Build Tools with the
+**Desktop development with C++** workload (not provisioned here).
+Windows Rust compilation is not verified by `doctor`. Add a native
+compile/link smoke test when a Windows Rust project is brought into scope.
+
+## Commands and app updates
+
+Set `NO_COLOR=1` to disable terminal colors. Quiet mode preserves failures and
+required prompts; native subprocess output is unchanged.
+
+Windows `all`, `packages`, and full `update` manage Anki and Obsidian through
+WinGet. Close both apps before running these commands.
+`dotfile.ps1 upgrade` runs `winget upgrade --all`, including installed packages
+outside this repository's managed list. It does not pull the repo, refresh pins,
+or run config setup. Close Anki and Obsidian before upgrading; use `-Dry` to
+preview the command.
+`dotfile.ps1 symlinks` links managed configs, seeds writable Notepad++/Neovim
+files, and reloads the GPG agent without installing packages or pulling the repo.
+`dotfile.ps1 rex-lan` is opt-in; see [Rex LAN setup and local access warning](../config/rex/README.md#windows--quanarch-over-lan-ssh).
+Use `-Dry` to preview; existing conflicting files may prompt or be backed up.
+On Windows, `dotfile.ps1 update ai` pulls reviewed pins and installs AI tools
+and shared skills without updating other packages; `dotfile.ps1 doctor` checks
+the installation. There is no separate `ai` or `verify` command.
+
+**Rex on Windows:** Dotfiles syncs the desktop beta's appearance and shared Rex
+config. For hosts without the desktop beta, eligible testers can opt into the
+separate standalone server package via Superlogical’s WinGet source. See the
+[Windows Rex setup and limitations](../config/rex/README.md#rex-on-windows).
+
+## Anki add-ons
+
+Anki installs and updates add-on code. Dotfiles
+requires AnkiConnect (`2055492159`), Pass/Fail 2 (`876946123`), and Zoom 24
+(`1923741581`). On a new setup, use **Tools > Add-ons > Get Add-ons** in Anki
+with the reported IDs, then close Anki and rerun dotfile. Dotfiles does not
+install or replace add-on code. It removes its old update lock once on existing
+managed installs; use Anki's **Check for Updates** to get newer versions.
+
+Dotfiles enables the required add-ons and syncs the selected settings in
+`config/windows/anki-addons.json` under `%APPDATA%\Anki2\addons21`.
+`dotfile.ps1 doctor` checks presence and settings without changing anything.
+AnkiConnect stays bound to `127.0.0.1:8765` with a localhost-only CORS allowlist.
+Local API keys, saved zoom levels, `user_files`, decks, profiles, unrelated
+add-ons, and prior backups are left alone.
+
+## Obsidian vault and settings
+
+Obsidian uses its single registered vault. If there are multiple vaults, set
+`DOTFILE_OBSIDIAN_VAULT` to the existing vault's absolute path. With no registered
+vault, open/create the intended vault in Obsidian once, close the app, then retry.
+Dotfile never starts vault synchronization or chooses among multiple vaults.
+
+Only the selected top-level settings and plugin `data.json` files are copied as
+writable files. Existing Windows preferences were captured: matching files reuse
+`config/shared/obsidian/`, while differences live in `config/windows/obsidian/`.
+Notes, workspaces, login credentials, Sync state, and unlisted settings are left
+alone. Changed files get a sibling `.backup.<id>` copy. Plugin binaries and themes
+remain managed through Obsidian; on a new vault, install the desired plugins and
+theme there before using their settings. `update ai` does not touch either app.
