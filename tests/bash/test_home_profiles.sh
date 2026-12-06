@@ -276,9 +276,10 @@ test_evaluated_profile_service_security_and_schedule() {
   assert_contains "$(jq -r '.execStart[]' <<<"$service")" '/mnt/storage/Storage/Music'
   assert_contains "$(jq -r '.environment[]' <<<"$service")" 'RESTIC_REPOSITORY=rclone:gdrive:ServerBackup/restic'
   timer=$(_profile_timer arch-server google-drive-bisync)
-  assert_equals null "$(jq -r .calendar <<<"$timer")"
+  assert_equals '*-*-* *:00/5:00' "$(jq -r .calendar <<<"$timer")"
   assert_equals 'timers.target' "$(jq -r '.wantedBy[0]' <<<"$timer")"
-  assert_equals '5m' "$(jq -r .onActive <<<"$timer")"
+  assert_equals null "$(jq -r .onBoot <<<"$timer")"
+  assert_equals null "$(jq -r .onActive <<<"$timer")"
   assert_equals true "$(jq -r .persistent <<<"$timer")"
   assert_equals daily "$(_profile_timer arch-server google-drive-storage-sync | jq -r .calendar)"
   assert_equals '*-*-* 06:00:00' "$(_profile_timer arch-server storage-offsite-backup | jq -r .calendar)"
