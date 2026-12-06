@@ -29,13 +29,32 @@ bash ./dotfile packages
 
 ### Windows
 
-Requires PowerShell 5.1+ or 7 and WinGet. Close Anki and Obsidian, review [`bootstrap.ps1`](scripts/bootstrap.ps1), then paste this as your normal user:
+Requires PowerShell 5.1+ or 7 and WinGet. Close Anki and Obsidian, review [`bootstrap.ps1`](scripts/bootstrap.ps1), then paste this as your normal user. If your effective execution policy is `Restricted` and no organization policy is set, the command switches to `RemoteSigned` for this PowerShell session only.
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $tmp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('dotfiles-' + [guid]::NewGuid())); try { $script = Join-Path $tmp.FullName 'bootstrap.ps1'; Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri 'https://raw.githubusercontent.com/QuanDo2000/dotfiles/main/scripts/bootstrap.ps1' -OutFile $script; & $script; if ($LASTEXITCODE -ne 0) { throw "Bootstrap failed (exit code $LASTEXITCODE)." } } finally { Remove-Item -LiteralPath $tmp.FullName -Recurse -Force } }
+& { $ErrorActionPreference = 'Stop'; if ((Get-ExecutionPolicy) -eq 'Restricted' -and (Get-ExecutionPolicy -Scope MachinePolicy) -eq 'Undefined' -and (Get-ExecutionPolicy -Scope UserPolicy) -eq 'Undefined') { Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force }; $tmp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('dotfiles-' + [guid]::NewGuid())); try { $script = Join-Path $tmp.FullName 'bootstrap.ps1'; Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri 'https://raw.githubusercontent.com/QuanDo2000/dotfiles/main/scripts/bootstrap.ps1' -OutFile $script; & $script; if ($LASTEXITCODE -ne 0) { throw "Bootstrap failed (exit code $LASTEXITCODE)." } } finally { Remove-Item -LiteralPath $tmp.FullName -Recurse -Force } }
 ```
 
-The script installs Git if missing, then clones to `$HOME\Documents\Projects\dotfiles` and runs setup. Windows may prompt for elevation. See [Windows setup](docs/windows.md) if your execution policy blocks the script.
+The script installs Git if missing, then clones to `$HOME\Documents\Projects\dotfiles` and runs setup. Windows may prompt for elevation.
+
+#### If PowerShell says script execution is disabled
+
+Run this in the same PowerShell window, then retry the install one-liner:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+```
+
+No admin rights are needed. The change lasts only until you close that window.
+
+If PowerShell then says `bootstrap.ps1` is not digitally signed, [download the script](https://raw.githubusercontent.com/QuanDo2000/dotfiles/main/scripts/bootstrap.ps1) to Downloads and review it. Then unblock and run just that file:
+
+```powershell
+Unblock-File -LiteralPath "$HOME\Downloads\bootstrap.ps1"
+& "$HOME\Downloads\bootstrap.ps1"
+```
+
+If the policy change has no effect, run `Get-ExecutionPolicy -List`. If `MachinePolicy` or `UserPolicy` is set, follow your organization's script-signing rules or ask IT. See [Windows setup](docs/windows.md) for more details.
 
 ## Common commands
 
