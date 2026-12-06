@@ -1593,14 +1593,11 @@ function Get-WindowsLinkSpecs {
     $specs += New-LinkSpec 'File' (Join-Path $sharedPath ".ssh\config") "$userHome\.ssh\config"
     $specs += New-LinkSpec 'File' (Join-Path $configPath ".gnupg\gpg-agent.conf") (Join-Path $env:APPDATA "gnupg\gpg-agent.conf")
 
-    # Notepad++ settings: keep runtime-written config.xml writable.
+    # Only link settings that Notepad++ does not rewrite as part of normal startup.
     $notepadSource = Join-Path $configPath "Notepad++"
     $notepadTarget = Join-Path $env:APPDATA "Notepad++"
     foreach ($name in "contextMenu.xml", "shortcuts.xml") {
         $specs += New-LinkSpec 'File' (Join-Path $notepadSource $name) (Join-Path $notepadTarget $name)
-    }
-    Get-ChildItem (Join-Path $notepadSource "themes") -File | ForEach-Object {
-        $specs += New-LinkSpec 'File' $_.FullName (Join-Path $notepadTarget "themes\$($_.Name)")
     }
 
     # Neovim settings: keep plugin manager state writable.
@@ -1631,16 +1628,30 @@ function Get-WindowsLinkSpecs {
 }
 
 function Sync-NotepadPlusPlusConfig {
-    Info "Syncing writable Notepad++ configuration..."
+    Info "Syncing writable Notepad++ configuration and themes..."
     if ($script:Dry) { return }
 
-    $source = Join-Path $script:DotfilesDir "config\windows\Notepad++\config.xml"
-    $target = Join-Path $env:APPDATA "Notepad++\config.xml"
-    if (-not (Test-Path -LiteralPath $target)) {
-        New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
-        Copy-Item -LiteralPath $source -Destination $target
+    $source = Join-Path $script:DotfilesDir 'config\windows\Notepad++'
+    $target = Join-Path $env:APPDATA 'Notepad++'
+    $config = Join-Path $target 'config.xml'
+    if (-not (Test-Path -LiteralPath $config)) {
+        New-Item -ItemType Directory -Force -Path $target | Out-Null
+        Copy-Item -LiteralPath (Join-Path $source 'config.xml') -Destination $config
     }
-    (Get-Item -LiteralPath $target).IsReadOnly = $false
+    (Get-Item -LiteralPath $config).IsReadOnly = $false
+
+    # Notepad++ upgrades theme XML in place. Migrate our old symlinks and
+    # seed missing themes, but leave existing local themes and custom links alone.
+    $themeDir = Join-Path $target 'themes'
+    foreach ($theme in Get-ChildItem -LiteralPath (Join-Path $source 'themes') -Filter '*.xml' -File -ErrorAction SilentlyContinue) {
+        $destination = Join-Path $themeDir $theme.Name
+        $installed = Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
+        if ($installed -and ($installed.LinkType -ne 'SymbolicLink' -or $installed.Target -ne $theme.FullName)) { continue }
+
+        New-Item -ItemType Directory -Force -Path $themeDir | Out-Null
+        Copy-FileWithRollback $theme.FullName $destination 'Notepad++ theme copy'
+        (Get-Item -LiteralPath $destination).IsReadOnly = $false
+    }
 }
 
 function Sync-LazyLock {

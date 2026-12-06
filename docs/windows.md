@@ -59,6 +59,9 @@ preview the command.
 `dotfile.ps1 symlinks` links managed configs, seeds writable Notepad++/Neovim
 files, and reloads the GPG agent without installing packages or pulling the repo.
 Use `-Dry` to preview; existing conflicting files may prompt or be backed up.
+Notepad++ themes are copied into the user profile rather than linked, so
+Notepad++ can upgrade them without changing the checkout. Setup migrates old
+managed theme links and preserves existing local theme files.
 
 During `all` and full `update`, the installer refreshes PATH and syncs Neovim
 plugins, Mason tools, and Tree-sitter parsers. Parser builds default to the

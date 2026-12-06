@@ -232,19 +232,19 @@ function test_windows_neovim_links_stable_files_not_whole_directory {
     Assert-False ([bool]($nvimSpecs | Where-Object { $_.Destination -eq (Join-Path $nvimRoot 'lazy-lock.json') })) 'runtime-written plugin lock should remain writable'
 }
 
-function test_windows_notepadplusplus_links_stable_settings_and_themes {
+function test_windows_notepadplusplus_links_only_stable_settings {
     $oldAppData = $env:APPDATA
     try {
         $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
         $root = Join-Path $env:APPDATA 'Notepad++'
         $specs = @(Get-WindowsLinkSpecs | Where-Object { $_.Destination -like "$root*" })
 
-        foreach ($name in 'contextMenu.xml', 'shortcuts.xml', 'themes\catppuccin-macchiato.xml') {
+        foreach ($name in 'contextMenu.xml', 'shortcuts.xml') {
             $spec = $specs | Where-Object Destination -eq (Join-Path $root $name)
             Assert-True ([bool]$spec) "$name should be linked"
             if ($spec) { Assert-FileExists $spec.Source }
         }
-        Assert-False ([bool]($specs | Where-Object Destination -eq (Join-Path $root 'themes'))) 'whole themes directory should remain writable'
+        Assert-False ([bool]($specs | Where-Object { $_.Destination -like "$(Join-Path $root 'themes')*" })) 'runtime-written themes must not be linked'
         Assert-False ([bool]($specs | Where-Object Destination -eq (Join-Path $root 'config.xml'))) 'runtime-written config.xml should remain writable'
         $config = Get-Content -Raw (Join-Path $script:RepoDir 'config\windows\Notepad++\config.xml')
         Assert-False $config.Contains('AppPosition') 'portable config should not pin machine geometry'
@@ -318,6 +318,54 @@ function test_sync_notepadplusplus_config_seeds_writable_settings {
     } finally {
         $script:DotfilesDir = $oldDotfilesDir
         $env:APPDATA = $oldAppData
+    }
+}
+
+function test_sync_notepadplusplus_themes_seeds_and_preserves_writable_copies {
+    $oldDotfilesDir = $script:DotfilesDir
+    try {
+        $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
+        $source = Join-Path $script:DotfilesDir 'config\windows\Notepad++'
+        $theme = Join-Path $source 'themes\catppuccin-macchiato.xml'
+        $target = Join-Path $env:APPDATA 'Notepad++\themes\catppuccin-macchiato.xml'
+        New-Item -ItemType Directory -Force -Path (Split-Path $theme -Parent) | Out-Null
+        '<NotepadPlus />' | Set-Content (Join-Path $source 'config.xml')
+        '<Theme>tracked</Theme>' | Set-Content $theme
+
+        Sync-NotepadPlusPlusConfig
+        $item = Get-Item -LiteralPath $target
+        Assert-False ([bool]$item.LinkType) 'theme must be a regular file'
+        Assert-False $item.IsReadOnly 'theme must be writable'
+        Assert-Equals '<Theme>tracked</Theme>' (Get-Content -LiteralPath $target)
+
+        '<Theme>local edits</Theme>' | Set-Content $target
+        Sync-NotepadPlusPlusConfig
+        Assert-Equals '<Theme>local edits</Theme>' (Get-Content -LiteralPath $target)
+        Assert-Equals '<Theme>tracked</Theme>' (Get-Content -LiteralPath $theme)
+    } finally {
+        $script:DotfilesDir = $oldDotfilesDir
+    }
+}
+
+function test_sync_notepadplusplus_migrates_legacy_theme_symlink {
+    if (Try-Skip-If-No-Symlink-Privilege) { return }
+    $oldDotfilesDir = $script:DotfilesDir
+    try {
+        $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
+        $source = Join-Path $script:DotfilesDir 'config\windows\Notepad++'
+        $theme = Join-Path $source 'themes\catppuccin-macchiato.xml'
+        $target = Join-Path $env:APPDATA 'Notepad++\themes\catppuccin-macchiato.xml'
+        New-Item -ItemType Directory -Force -Path (Split-Path $theme -Parent), (Split-Path $target -Parent) | Out-Null
+        '<NotepadPlus />' | Set-Content (Join-Path $source 'config.xml')
+        '<Theme>runtime-upgraded</Theme>' | Set-Content $theme
+        New-Item -ItemType SymbolicLink -Path $target -Target $theme | Out-Null
+
+        Sync-NotepadPlusPlusConfig
+        Assert-False ([bool](Get-Item -LiteralPath $target).LinkType) 'legacy link must be replaced by a local copy'
+        Assert-Equals '<Theme>runtime-upgraded</Theme>' (Get-Content -LiteralPath $target)
+        Assert-Equals '<Theme>runtime-upgraded</Theme>' (Get-Content -LiteralPath $theme)
+    } finally {
+        $script:DotfilesDir = $oldDotfilesDir
     }
 }
 
