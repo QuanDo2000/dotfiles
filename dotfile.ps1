@@ -236,7 +236,7 @@ function Get-WingetPackages {
         "Microsoft.PowerShell", "Git.Git", "GitHub.cli", "GnuPG.Gpg4win", "Microsoft.WindowsTerminal",
         "Neovim.Neovim", "Starship.Starship", "JesseDuffield.lazygit",
         "BurntSushi.ripgrep.MSVC", "sharkdp.fd",
-        "tree-sitter.tree-sitter-cli", "LLVM.LLVM", "odin-lang.Odin", "Rustlang.Rustup",
+        "tree-sitter.tree-sitter-cli", "BrechtSanders.WinLibs.POSIX.UCRT", "LLVM.LLVM", "odin-lang.Odin", "Rustlang.Rustup",
         "Schniz.fnm", "jj-vcs.jj", "ajeetdsouza.zoxide",
         "Python.Python.3.14", "Notepad++.Notepad++", "koalaman.shellcheck", "Anki.Anki", "Obsidian.Obsidian"
     )
@@ -247,7 +247,7 @@ function Get-RequiredCommands {
         "git", "gh", "gpg", "nvim", "starship", "fd", "rg", "lazygit",
         "fnm", "node", "jj", "zoxide", "pi",
         "py",
-        "bash-language-server", "shellcheck", "tree-sitter", "clang", "odin",
+        "bash-language-server", "shellcheck", "tree-sitter", "gcc", "clang", "odin",
         "rustc", "cargo", "rustfmt", "clippy-driver"
     )
 }
@@ -299,6 +299,8 @@ function InstallPackages {
 
     AddToUserPath (Join-Path $env:ProgramFiles 'LLVM\bin')
     AddToUserPath (Join-Path $env:USERPROFILE '.cargo\bin')
+    # WinGet updates persistent PATH, not the installer process's environment.
+    Refresh-ProcessPath
     if ($Update) {
         Invoke-NativeChecked 'rustup update stable failed' { rustup update stable }
     }
@@ -1381,14 +1383,17 @@ function InstallAi {
 }
 
 function Get-NeovimCommand {
-    $command = Get-Command nvim -ErrorAction SilentlyContinue
+    # An exact application search can return every copy on PATH.
+    $command = Get-Command nvim.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($command) { return $command.Source }
 
-    $wingetLink = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\nvim.exe"
-    if (Test-Path -LiteralPath $wingetLink) { return $wingetLink }
-
-    $programFiles = Join-Path $env:ProgramFiles "Neovim\bin\nvim.exe"
-    if (Test-Path -LiteralPath $programFiles) { return $programFiles }
+    foreach ($path in @(
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\nvim.exe'),
+        (Join-Path $env:ProgramFiles 'WinGet\Links\nvim.exe'),
+        (Join-Path $env:ProgramFiles 'Neovim\bin\nvim.exe')
+    )) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
 
     $wingetPackages = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"
     $installed = Get-ChildItem -Path $wingetPackages -Filter nvim.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1406,11 +1411,13 @@ function Sync-NeovimPlugins {
     Info "Installing or updating Neovim plugins and tools..."
     if ($script:Dry) { return }
 
+    Refresh-ProcessPath
     $nvim = Get-NeovimCommand
-    if (-not $nvim) { throw "nvim executable not found" }
+    if (-not $nvim) { throw "nvim.exe not found after refreshing PATH; check the WinGet package Neovim.Neovim" }
     $dataPath = Get-NeovimDataPath $nvim
     if (-not $dataPath) { throw "could not determine Neovim data path" }
     $previousSync = $env:DOTFILE_NVIM_SYNC
+    $previousCompiler = $env:CC
     try {
         $env:DOTFILE_NVIM_SYNC = '0'
         $probe = (& $nvim --headless "+lua require('config.sync').report_current()" "+qa" 2>&1) -join "`n"
@@ -1420,20 +1427,29 @@ function Sync-NeovimPlugins {
             return
         }
 
+        # Tree-sitter defaults to cl.exe on Windows. WinLibs GCC includes the
+        # headers and linker needed to build parsers in an ordinary terminal.
+        if ([string]::IsNullOrWhiteSpace($previousCompiler)) {
+            if (-not (Get-Command gcc.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+                throw 'GCC not found for Neovim Tree-sitter; install BrechtSanders.WinLibs.POSIX.UCRT with WinGet or set CC to a working compiler'
+            }
+            $env:CC = 'gcc'
+        }
         $env:DOTFILE_NVIM_SYNC = '1'
         $output = (& $nvim --headless "+lua require('config.sync').restore_runtime(false)" "+qa" 2>&1) -join "`n"
         $exitCode = $LASTEXITCODE
     } finally {
+        $env:CC = $previousCompiler
         if ($null -eq $previousSync) {
             Remove-Item Env:DOTFILE_NVIM_SYNC -ErrorAction SilentlyContinue
         } else {
             $env:DOTFILE_NVIM_SYNC = $previousSync
         }
     }
-    if ($output) { Write-Host $output }
     if ($exitCode -ne 0 -or -not $output.Contains('RAW_NEOVIM_SYNC_OK')) {
         throw "Neovim plugin or tool sync failed: $output"
     }
+    if ($output) { Write-Host $output }
 
     $lazyRoot = Join-Path $dataPath "lazy"
     if (-not (Test-Path -LiteralPath (Join-Path $lazyRoot "lazy.nvim")) -or

@@ -430,7 +430,12 @@ lazy.setup({
   defaults = { lazy = true, version = false },
   checker = { enabled = false, notify = false },
   install = { missing = false, colorscheme = { "catppuccin-macchiato", "habamax" } },
-  performance = { rtp = { disabled_plugins = { "gzip", "tarPlugin", "tohtml", "tutor", "zipPlugin" } } },
+  performance = {
+    -- The Windows bytecode cache encodes whole paths in filenames and can
+    -- exceed path limits when loading plugins from a nested user profile.
+    cache = { enabled = vim.fn.has("win32") == 0 },
+    rtp = { disabled_plugins = { "gzip", "tarPlugin", "tohtml", "tutor", "zipPlugin" } },
+  },
 })
 
 vim.diagnostic.config({ severity_sort = true, underline = true, virtual_text = { spacing = 4, source = "if_many", prefix = "●" } })

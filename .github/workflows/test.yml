@@ -182,11 +182,16 @@ jobs:
         if: ${{ steps.neovim.outputs.run != 'false' }}
         shell: pwsh
         run: |
-          $wingetNvim = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\nvim.exe'
-          $programFilesNvim = Join-Path $env:ProgramFiles 'Neovim\bin\nvim.exe'
-          $wingetPackage = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages') -Filter nvim.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not (Get-Command nvim -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $wingetNvim) -and -not (Test-Path -LiteralPath $programFilesNvim) -and -not $wingetPackage) {
-            winget install --id Neovim.Neovim --exact --silent --accept-package-agreements --accept-source-agreements
+          . ./dotfile.ps1 -NoMain
+          Refresh-ProcessPath
+          if (-not (Get-NeovimCommand)) {
+            Invoke-Winget 'Neovim install failed' @('install', '--id', 'Neovim.Neovim', '--exact')
+          }
+          $installed = @(Get-InstalledWingetPackages)
+          foreach ($id in 'tree-sitter.tree-sitter-cli', 'BrechtSanders.WinLibs.POSIX.UCRT') {
+            if ($id -notin $installed) {
+              Invoke-Winget "Install failed: $id" @('install', '--id', $id, '--exact')
+            }
           }
 
       - name: PowerShell tests

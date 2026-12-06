@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $dotfile = Join-Path $PSScriptRoot '..\..\dotfile.ps1'
 . $dotfile -NoMain
+Refresh-ProcessPath
 $nvim = Get-NeovimCommand
 if (-not $nvim) { throw 'nvim executable not found' }
 
@@ -14,6 +15,16 @@ New-Item -ItemType Directory -Force -Path $env:XDG_CONFIG_HOME, $env:XDG_DATA_HO
 
 $config = Join-Path $env:XDG_CONFIG_HOME 'nvim'
 Copy-Item -Recurse (Join-Path $PSScriptRoot '..\..\config\shared\config\nvim') $config
+
+# Exercise bootstrap and restore with an empty data directory and no CC override.
+Remove-Item Env:CC -ErrorAction SilentlyContinue
+Sync-NeovimPlugins
+if (Test-Path Env:CC) { throw 'Neovim sync leaked its compiler override' }
+$output = (& $nvim --headless "+lua require('config.sync').report_current()" '+qa' 2>&1) -join "`n"
+if ($LASTEXITCODE -ne 0 -or -not $output.Contains('RAW_NEOVIM_SYNC_CURRENT')) {
+    throw "Fresh Neovim runtime is not current: $output"
+}
+
 $env:DOTFILE_NVIM_SYNC = '1'
 $env:RAW_CONFIG_PARSE_ONLY = '1'
 $env:RAW_CONFIG_TEST = (Join-Path $PSScriptRoot '..\nvim\raw_config.lua').Replace('\', '/')
@@ -26,7 +37,3 @@ try {
 if ($rawExitCode -ne 0 -or -not $rawOutput.Contains('RAW_CONFIG_OK')) {
     throw "Raw Neovim config check failed: $rawOutput"
 }
-
-$dataPath = (& $nvim --headless --clean "+lua io.write(vim.fn.stdpath('data'))" '+qa' 2>$null) -join ''
-$lazyRoot = Join-Path $dataPath.Trim() 'lazy'
-if (-not (Test-Path -LiteralPath (Join-Path $lazyRoot 'lazy.nvim'))) { throw 'lazy.nvim was not installed' }

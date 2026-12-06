@@ -129,8 +129,11 @@ function M.tools()
   require("lazy").load({ plugins = { "mason.nvim" }, wait = true })
   local registry = require("mason-registry")
   local done, failure = false, nil
-  registry.refresh(function(success)
-    if success == false then failure, done = "Mason registry refresh failed", true; return end
+  registry.refresh(function(success, result)
+    if success == false then
+      failure, done = "Mason registry refresh failed: " .. vim.inspect(result), true
+      return
+    end
     local ok, err = pcall(function()
       local operations = {}
       for name, version in pairs(mason.tools()) do
@@ -168,8 +171,9 @@ local function parsers_current(load_plugin)
   local info_dir = require("nvim-treesitter.config").get_install_dir("parser-info")
   for _, name in ipairs(parsers) do
     local expected = configs[name] and configs[name].install_info and configs[name].install_info.revision
-    local actual = vim.fn.readfile(info_dir .. "/" .. name .. ".revision")[1]
-    if not installed[name] or not expected or actual ~= expected then return false end
+    local revision_file = info_dir .. "/" .. name .. ".revision"
+    if not installed[name] or not expected or vim.fn.filereadable(revision_file) == 0 then return false end
+    if vim.fn.readfile(revision_file)[1] ~= expected then return false end
   end
   return true
 end

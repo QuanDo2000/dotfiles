@@ -21,6 +21,8 @@ function test_windows_neovim_provisions_treesitter_build_tools {
     $packages = @(Get-WingetPackages)
     Assert-Contains ($packages -join "`n") "tree-sitter.tree-sitter-cli"
     Assert-Contains ($packages -join "`n") "LLVM.LLVM"
+    Assert-Contains ($packages -join "`n") "BrechtSanders.WinLibs.POSIX.UCRT"
+    Assert-Contains ((Get-RequiredCommands) -join "`n") "gcc"
     Assert-Contains ((Get-RequiredCommands) -join "`n") "tree-sitter"
     Assert-Contains ((Get-RequiredCommands) -join "`n") "clang"
 }

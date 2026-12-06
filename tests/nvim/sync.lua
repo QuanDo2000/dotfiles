@@ -252,6 +252,10 @@ vim.fn.delete(lazy_options.root .. "/stale-plugin", "rf")
 installed_parsers.lua = nil
 assert(not sync.runtime_complete(), "missing parser must make runtime stale")
 installed_parsers.lua = true
+vim.fn.delete(parser_info_dir .. "/lua.revision")
+assert(not sync.runtime_complete(), "missing revision metadata must make runtime stale")
+sync.parsers()
+assert(sync.runtime_complete(), "parser sync must recover missing revision metadata")
 packages.prettier.installed = false
 assert(not sync.runtime_complete(), "missing Mason package must make runtime stale")
 packages.prettier.installed, packages.prettier.version = true, tool_pins.prettier

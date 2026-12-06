@@ -60,6 +60,11 @@ preview the command.
 files, and reloads the GPG agent without installing packages or pulling the repo.
 Use `-Dry` to preview; existing conflicting files may prompt or be backed up.
 
+During `all` and full `update`, the installer refreshes PATH and syncs Neovim
+plugins, Mason tools, and Tree-sitter parsers. Parser builds default to the
+WinGet-managed WinLibs GCC unless you set `CC`; no Visual Studio developer
+shell or terminal restart is required.
+
 ### Windows symlink setup
 
 If links need changes and the current shell cannot create symlinks, Dotfiles

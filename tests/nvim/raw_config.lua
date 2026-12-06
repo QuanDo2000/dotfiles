@@ -68,7 +68,9 @@ end
 
 local lazy = require("lazy.core.config")
 assert(lazy.options.install.missing == false, "ordinary startup must not install plugins")
-if not windows then
+if windows then
+  assert(not lazy.options.performance.cache.enabled, "Windows must avoid overlong bytecode cache paths")
+else
   assert(not vim.o.runtimepath:find(vim.fn.stdpath("data") .. "/lazy/lazy.nvim", 1, true), "Unix must use Nix-managed lazy.nvim")
 end
 local blink = lazy.plugins["blink.cmp"]

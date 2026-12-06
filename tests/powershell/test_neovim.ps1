@@ -14,9 +14,18 @@ function test_neovim_plugin_sync_verifies_installed_directories {
     $lazyRoot = Join-Path $env:LOCALAPPDATA 'nvim-data\lazy'
     $originalGetNeovim = (Get-Command Get-NeovimCommand).ScriptBlock
     $env:DOTFILE_NVIM_SYNC = 'previous'
+    $previousCompiler = $env:CC
+    Remove-Item Env:CC -ErrorAction SilentlyContinue
     $script:SeenNvimSync = $null
     $script:NvimCalls = @()
-    Set-FunctionMock 'Get-NeovimCommand' { 'nvim' }
+    $toolDir = Join-Path $env:USERPROFILE 'new-winget-tools'
+    New-Item -ItemType Directory -Path $toolDir | Out-Null
+    New-Item -ItemType File -Path (Join-Path $toolDir 'gcc.exe') | Out-Null
+    Set-UserPath $toolDir
+    Set-FunctionMock 'Get-NeovimCommand' {
+        Assert-True (($env:Path -split ';') -contains $toolDir) 'refresh PATH before discovering nvim'
+        'nvim'
+    }
     Set-CommandMock 'nvim' {
         $script:NvimCalls += ,($args -join ' ')
         $global:LASTEXITCODE = 0
@@ -24,7 +33,10 @@ function test_neovim_plugin_sync_verifies_installed_directories {
             Join-Path $env:LOCALAPPDATA 'nvim-data'
         } else {
             $script:SeenNvimSync = $env:DOTFILE_NVIM_SYNC
-            'RAW_NEOVIM_SYNC_OK'
+            if (($args -join ' ') -like '*restore_runtime*') {
+                Assert-Equals 'gcc' $env:CC
+                'RAW_NEOVIM_SYNC_OK'
+            }
         }
     }
 
@@ -32,7 +44,9 @@ function test_neovim_plugin_sync_verifies_installed_directories {
         Assert-Throws { Sync-NeovimPlugins } 'missing core plugin directories must fail setup'
         New-Item -ItemType Directory -Force -Path (Join-Path $lazyRoot 'lazy.nvim'), (Join-Path $lazyRoot 'snacks.nvim') | Out-Null
         $installedOutput = Sync-NeovimPlugins 3>&1 | Out-String
+        Assert-False (Test-Path Env:CC) 'sync must not leak CC into the caller'
     } finally {
+        $env:CC = $previousCompiler
         Clear-CommandMock 'nvim'
         Set-FunctionMock 'Get-NeovimCommand' $originalGetNeovim
     }
@@ -87,17 +101,42 @@ function test_windows_lazy_sync_prepares_parent_and_fetches_locked_commit {
 function test_neovim_plugin_sync_fails_without_success_marker {
     $script:Dry = $false
     $originalGetNeovim = (Get-Command Get-NeovimCommand).ScriptBlock
+    $previousCompiler = $env:CC
+    $env:CC = 'custom-compiler'
+    $script:RanRestore = $false
     Set-FunctionMock 'Get-NeovimCommand' { 'nvim' }
     Set-CommandMock 'nvim' {
         $global:LASTEXITCODE = 0
-        'Lazy build failed'
+        if (($args -join ' ') -like '*stdpath*') { return (Join-Path $env:LOCALAPPDATA 'nvim-data') }
+        if (($args -join ' ') -like '*restore_runtime*') {
+            $script:RanRestore = $true
+            Assert-Equals 'custom-compiler' $env:CC
+            'Lazy build failed'
+        }
     }
 
     try {
         Assert-Throws { Sync-NeovimPlugins } 'missing sync marker must fail setup'
+        Assert-True $script:RanRestore 'the restore must run before failing'
+        Assert-Equals 'custom-compiler' $env:CC
     } finally {
+        $env:CC = $previousCompiler
         Clear-CommandMock 'nvim'
         Set-FunctionMock 'Get-NeovimCommand' $originalGetNeovim
+    }
+}
+
+function test_getneovimcommand_selects_first_application_when_multiple_are_on_path {
+    Set-CommandMock 'Get-Command' {
+        [pscustomobject]@{ Source = 'C:\first\nvim.exe' }
+        [pscustomobject]@{ Source = 'C:\second\nvim.exe' }
+    }
+    try {
+        $resolved = @(Get-NeovimCommand)
+        Assert-Equals 1 $resolved.Count
+        Assert-Equals 'C:\first\nvim.exe' $resolved[0]
+    } finally {
+        Clear-CommandMock 'Get-Command'
     }
 }
 

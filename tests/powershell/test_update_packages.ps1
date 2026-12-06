@@ -416,6 +416,7 @@ function test_installpackages_installs_missing_winget_packages_individually {
     $script:Dry = $false
     $script:MissingWingetPackages = @('Git.Git', 'Neovim.Neovim')
     $script:InstallCalls = @()
+    $newNvimPath = Join-Path $env:USERPROFILE 'newly-installed-nvim'
     Set-FunctionMock 'Get-InstalledWingetPackages' {
         $installed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($package in Get-WingetPackages) {
@@ -424,12 +425,17 @@ function test_installpackages_installs_missing_winget_packages_individually {
         return $installed
     }
     Set-CommandMock 'winget' {
-        if ($args[0] -eq 'install') { $script:InstallCalls += ,($args -join ' ') }
+        if ($args[0] -eq 'install') {
+            $script:InstallCalls += ,($args -join ' ')
+            if ($args -contains 'Neovim.Neovim') { Set-UserPath $newNvimPath }
+        }
         $global:LASTEXITCODE = 0
     }
 
+    Assert-False (($env:Path -split ';') -contains $newNvimPath)
     InstallPackages 6>&1 | Out-Null
 
+    Assert-True (($env:Path -split ';') -contains $newNvimPath) 'make new WinGet tools visible in the existing process'
     Assert-Equals 2 $script:InstallCalls.Count
     Assert-Contains $script:InstallCalls[0] 'install --id Git.Git --exact'
     Assert-Contains $script:InstallCalls[0] '--accept-source-agreements'
