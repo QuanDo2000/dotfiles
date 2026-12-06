@@ -140,6 +140,79 @@ function test_setupsymlinks_succeeds_when_gpg4win_is_not_installed {
     }
 }
 
+function test_setupsymlinks_elevates_once_only_when_needed {
+    $NoMain = $false # Exercise the production elevation decision with a mocked child.
+    $script:LinkProbeCount = 0
+    $script:ElevatedStarts = @()
+    $script:PostLinkRuns = 0
+    $script:LocalLinks = 0
+    $script:LinkMode = 'missing'
+    $mocks = @{
+        'Get-WindowsLinkSpecs' = {
+            New-LinkSpec 'File' (Join-Path $env:USERPROFILE 'source1') (Join-Path $env:USERPROFILE 'target1')
+            New-LinkSpec 'File' (Join-Path $env:USERPROFILE 'source2') (Join-Path $env:USERPROFILE 'target2')
+        }
+        'Get-LinkConflict' = { if ($script:LinkMode -eq 'linked') { @{ AlreadyLinked = $true } } }
+        'Test-CanCreateSymlink' = { $script:LinkProbeCount++; $script:LinkMode -eq 'permitted' }
+        'New-Symlink' = { $script:LocalLinks++ }
+        'Get-WindowsUserSid' = { 'S-1-5-21-1000' }
+        'Get-ExecutionPolicy' = { 'RemoteSigned' }
+        'Sync-NotepadPlusPlusConfig' = { $script:PostLinkRuns++ }
+        'Sync-LazyLock' = { }
+        'Sync-RexDesktopAppearance' = { }
+        'Start-Process' = {
+            param($FilePath, $ArgumentList, $WorkingDirectory, $Verb, [switch]$Wait, [switch]$PassThru, $ErrorAction)
+            $script:ElevatedStarts += @{ Verb = $Verb; Wait = $Wait; Arguments = $ArgumentList }
+            if ($script:LinkMode -eq 'declined') { throw 'UAC declined' }
+            [pscustomobject]@{ ExitCode = 0 }
+        }
+    }
+    $originals = @{}
+    $oldProgramFiles = $env:ProgramFiles
+    try {
+        foreach ($name in $mocks.Keys) {
+            $originals[$name] = (Get-Command $name).ScriptBlock
+            Set-CommandMock $name $mocks[$name]
+        }
+        $env:ProgramFiles = Join-Path $env:USERPROFILE 'missing-program-files'
+        $script:Dry = $true
+        SetupSymlinks
+        $script:Dry = $false
+        $script:LinkMode = 'linked'
+        SetupSymlinks
+        Assert-Equals 0 $script:LinkProbeCount 'dry and already-linked runs need no privilege probe'
+        Assert-Equals 0 $script:ElevatedStarts.Count
+
+        $script:LinkMode = 'permitted'
+        SetupSymlinks
+        Assert-Equals 2 $script:LocalLinks 'existing privileges should link in the original shell'
+        Assert-Equals 0 $script:ElevatedStarts.Count
+
+        $script:LinkMode = 'missing'
+        SetupSymlinks
+        Assert-Equals 1 $script:ElevatedStarts.Count 'both links must share one elevated process'
+        $start = $script:ElevatedStarts[0]
+        Assert-Equals 'RunAs' $start.Verb
+        Assert-True $start.Wait 'normal setup must wait for the link stage'
+        Assert-True ($start.Arguments -contains 'RemoteSigned') 'preserve a process-scoped policy'
+        $payload = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($start.Arguments[-1]))
+        Assert-Contains $payload 'Set-WindowsLinks @(Get-WindowsLinkSpecs)'
+        Assert-Contains $payload '$context.Sid'
+        Assert-Equals 4 $script:PostLinkRuns
+
+        $script:LinkMode = 'declined'
+        Assert-Throws { SetupSymlinks } 'declining UAC must stop setup'
+        Assert-Equals 2 $script:ElevatedStarts.Count 'do not retry a declined prompt'
+        Assert-Equals 4 $script:PostLinkRuns 'do not sync configs after a failed link stage'
+    } finally {
+        $env:ProgramFiles = $oldProgramFiles
+        foreach ($name in $originals.Keys) {
+            if ($originals[$name]) { Set-Item "function:global:$name" $originals[$name] }
+            else { Clear-CommandMock $name }
+        }
+    }
+}
+
 function test_setupsymlinks_reloads_gpg4win_agent {
     $setup = (Get-Command SetupSymlinks).Definition
 

@@ -14,8 +14,53 @@ function test_symlink_probe_does_not_hide_unrelated_failures {
     Set-CommandMock 'New-Item' { throw [IO.IOException]::new('disk full') }
     try {
         Assert-Throws { Try-Skip-If-No-Symlink-Privilege } 'unrelated filesystem failure must surface'
+        $failure = ''
+        try { Assert-SymlinkPrivilege } catch { $failure = $_.Exception.Message }
+        Assert-Equals 'disk full' $failure 'the installer must not report unrelated errors as missing privileges'
     } finally {
         Clear-CommandMock 'New-Item'
+    }
+}
+
+function test_missing_symlink_privilege_preserves_existing_config_without_elevating {
+    $src = Join-Path $env:USERPROFILE 'src.txt'
+    $dst = Join-Path $env:USERPROFILE 'dst.txt'
+    'new' | Set-Content -LiteralPath $src
+    'old' | Set-Content -LiteralPath $dst
+    $script:OverwriteAll = $true
+    $failure = ''
+    Set-CommandMock 'New-Item' { throw [IO.IOException]::new('Administrator privilege required for this operation.') }
+    Set-CommandMock 'Start-Process' { throw 'Link setup must not launch an elevated process' }
+    try {
+        LinkPath $src $dst
+    } catch {
+        $failure = $_.Exception.Message
+    } finally {
+        Clear-CommandMock 'New-Item'
+        Clear-CommandMock 'Start-Process'
+    }
+    Assert-Contains $failure 'Windows Developer Mode'
+    Assert-Contains $failure '.\dotfile.ps1 symlinks'
+    Assert-Equals 'old' (Get-Content -LiteralPath $dst)
+}
+
+function test_symlink_privilege_probe_runs_once_and_cleans_up {
+    $script:ProbePaths = @()
+    Set-CommandMock 'New-Item' {
+        param($ItemType, $Path, $Target, $ErrorAction)
+        $script:ProbePaths += $Path
+        [IO.File]::WriteAllText($Path, '')
+    }
+    try {
+        Assert-SymlinkPrivilege
+        Assert-SymlinkPrivilege
+        Assert-Equals 1 $script:ProbePaths.Count
+        foreach ($path in $script:ProbePaths) {
+            Assert-False (Test-Path -LiteralPath $path) 'the probe must be removed'
+        }
+    } finally {
+        Clear-CommandMock 'New-Item'
+        foreach ($path in $script:ProbePaths) { [IO.File]::Delete($path) }
     }
 }
 

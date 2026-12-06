@@ -82,21 +82,12 @@ function Get-LinkConflict($source, $destination) {
     }
 }
 
-function Invoke-ElevatedSymlink($source, $destination) {
-    $escapedSource = $source.Replace("'", "''")
-    $escapedDestination = $destination.Replace("'", "''")
-    $command = "New-Item -ItemType SymbolicLink -Path '$escapedDestination' -Target '$escapedSource' | Out-Null"
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    $elevated = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @("-NoProfile", "-EncodedCommand", $encoded) -Verb RunAs -Wait -PassThru
-    if ($elevated.ExitCode -ne 0) { throw "Elevated symlink creation failed: $destination" }
-}
-
 function Test-SymlinkPrivilegeError($exception) {
     while ($exception) {
         if ($exception -is [System.UnauthorizedAccessException] -or
             $exception.NativeErrorCode -eq 1314 -or
             $exception.HResult -eq -2147023582 -or
-            $exception.Message -match 'required privilege') {
+            $exception.Message -match 'required privilege|privilege required') {
             return $true
         }
         $exception = $exception.InnerException
@@ -104,17 +95,34 @@ function Test-SymlinkPrivilegeError($exception) {
     return $false
 }
 
+function Test-CanCreateSymlink {
+    if ($script:SymlinkPrivilegeChecked) { return $true }
+
+    # Check once before changing a config.
+    $probe = Join-Path ([IO.Path]::GetTempPath()) "dotfiles-link-$([Guid]::NewGuid().ToString('N'))"
+    try {
+        New-Item -ItemType SymbolicLink -Path $probe -Target $PSCommandPath -ErrorAction Stop | Out-Null
+    } catch {
+        if (-not (Test-SymlinkPrivilegeError $_.Exception)) { throw }
+        return $false
+    }
+    Remove-Item -LiteralPath $probe -Force -ErrorAction Stop
+    $script:SymlinkPrivilegeChecked = $true
+    return $true
+}
+
+function Assert-SymlinkPrivilege {
+    if (-not (Test-CanCreateSymlink)) {
+        throw 'Cannot create Windows symlinks in this session. Use PowerShell 7 with Windows Developer Mode if permitted, or open PowerShell as administrator under the same account and run .\dotfile.ps1 symlinks from the repository.'
+    }
+}
+
 function New-Symlink($source, $destination) {
     $parent = Split-Path $destination -Parent
     if ($parent -and -not (Test-Path $parent)) {
         New-Item -ItemType Directory -Path $parent -Force | Out-Null
     }
-    try {
-        New-Item -ItemType SymbolicLink -Path $destination -Target $source | Out-Null
-    } catch {
-        if ($NoMain -or -not (Test-SymlinkPrivilegeError $_.Exception)) { throw }
-        Invoke-ElevatedSymlink $source $destination
-    }
+    New-Item -ItemType SymbolicLink -Path $destination -Target $source -ErrorAction Stop | Out-Null
 }
 
 function LinkPath($source, $destination, [bool]$isDirectory = $false) {
@@ -151,6 +159,12 @@ function LinkPath($source, $destination, [bool]$isDirectory = $false) {
             }
         }
 
+        if ($script:SkipAll -or $skip) {
+            Success "Skipped $source"
+            return
+        }
+
+        Assert-SymlinkPrivilege
         if ($script:OverwriteAll -or $overwrite) {
             $recurse = $conflict.Item.PSIsContainer -and -not $conflict.Item.LinkType
             Remove-Item $destination -Force -Recurse:$recurse
@@ -164,10 +178,8 @@ function LinkPath($source, $destination, [bool]$isDirectory = $false) {
             Rename-Item -LiteralPath $destination -NewName (Split-Path $backupPath -Leaf) -ErrorAction Stop
             Success "Moved $destination to $backupPath"
         }
-        if ($script:SkipAll -or $skip) {
-            Success "Skipped $source"
-            return
-        }
+    } else {
+        Assert-SymlinkPrivilege
     }
 
     New-Symlink $source $destination
@@ -1732,17 +1744,83 @@ function Sync-RexDesktopAppearance {
     }
 }
 
-function SetupSymlinks {
-    Info "Setting up symlinks..."
+function Test-WindowsLinksNeedChanges($specs) {
+    foreach ($spec in $specs) {
+        if (-not (Get-LinkConflict $spec.Source $spec.Destination).AlreadyLinked) { return $true }
+    }
+    return $false
+}
+
+function Set-WindowsLinks($specs) {
     $script:OverwriteAll = $script:Force
     $script:BackupAll = $false
     $script:SkipAll = $false
+    foreach ($spec in $specs) {
+        LinkPath -source $spec.Source -destination $spec.Destination -isDirectory ($spec.Kind -eq 'Dir')
+    }
+}
 
-    foreach ($spec in Get-WindowsLinkSpecs) {
+function Get-WindowsUserSid { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+
+function Invoke-ElevatedWindowsLinks {
+    # Pass paths as data, not PowerShell literals embedded in executable code.
+    $context = @{
+        Sid = Get-WindowsUserSid
+        ScriptPath = $PSCommandPath
+        Repo = $script:DotfilesDir
+        UserProfile = $env:USERPROFILE
+        AppData = $env:APPDATA
+        LocalAppData = $env:LOCALAPPDATA
+        Force = [bool]$script:Force
+        Quiet = [bool]$script:Quiet
+    } | ConvertTo-Json -Compress
+    $data = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($context))
+    $command = @'
+$ErrorActionPreference = 'Stop'
+$context = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__CONTEXT__')) | ConvertFrom-Json
+if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne $context.Sid) {
+    throw 'Approve elevation using the same Windows account that started dotfile.'
+}
+$env:DOTFILES_DIR = $context.Repo
+$env:USERPROFILE = $context.UserProfile
+$env:APPDATA = $context.AppData
+$env:LOCALAPPDATA = $context.LocalAppData
+. $context.ScriptPath -NoMain -Force:$context.Force -Quiet:$context.Quiet
+Set-WindowsLinks @(Get-WindowsLinkSpecs)
+exit 0
+'@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command.Replace('__CONTEXT__', $data)))
+    $arguments = @('-NoProfile', '-EncodedCommand', $encoded)
+    # Keep a process-scoped policy selected by the caller (e.g. at bootstrap).
+    $processPolicy = Get-ExecutionPolicy -Scope Process
+    if ($processPolicy -and $processPolicy -ne 'Undefined') {
+        $arguments = @('-ExecutionPolicy', [string]$processPolicy) + $arguments
+    }
+    Ask 'Approve one Windows elevation prompt for config links. Answer any file conflicts in the new PowerShell window.'
+    $exe = (Get-Process -Id $PID).Path
+    try {
+        $child = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $PSHOME -Verb RunAs -Wait -PassThru -ErrorAction Stop
+    } catch {
+        throw "Could not start elevated config linking: $($_.Exception.Message)"
+    }
+    if ($child.ExitCode -ne 0) {
+        throw 'Elevated config linking did not finish. Retry .\dotfile.ps1 symlinks from the repository, approving elevation under the same account.'
+    }
+}
+
+function SetupSymlinks {
+    Info "Setting up symlinks..."
+    $script:SymlinkPrivilegeChecked = $false
+    $specs = @(Get-WindowsLinkSpecs)
+    if (-not $script:Dry -and -not $NoMain -and (Test-WindowsLinksNeedChanges $specs) -and -not (Test-CanCreateSymlink)) {
+        Invoke-ElevatedWindowsLinks
+    } else {
+        Set-WindowsLinks $specs
+    }
+    foreach ($spec in $specs) {
         if ($spec.AddToPath) {
             AddToUserPath (Split-Path $spec.Destination -Parent)
         }
-        LinkPath -source $spec.Source -destination $spec.Destination -isDirectory ($spec.Kind -eq 'Dir')
     }
     Sync-NotepadPlusPlusConfig
     Sync-LazyLock

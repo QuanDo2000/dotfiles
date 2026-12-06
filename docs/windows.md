@@ -58,8 +58,22 @@ or run config setup. Close Anki and Obsidian before upgrading; use `-Dry` to
 preview the command.
 `dotfile.ps1 symlinks` links managed configs, seeds writable Notepad++/Neovim
 files, and reloads the GPG agent without installing packages or pulling the repo.
-`dotfile.ps1 rex-lan` is opt-in; see [Rex LAN setup and local access warning](../config/rex/README.md#windows--quanarch-over-lan-ssh).
 Use `-Dry` to preview; existing conflicting files may prompt or be backed up.
+
+### Windows symlink setup
+
+If links need changes and the current shell cannot create symlinks, Dotfiles
+asks for elevation once for the whole linking step. Approve as the same Windows
+user and answer any file-conflict questions in the new PowerShell window. That
+window closes after linking; the rest of setup continues in the original shell.
+If you decline, setup stops without changing the managed links. PowerShell 7
+with Windows Developer Mode can link without a UAC prompt, where permitted. If
+your account cannot approve elevation and Developer Mode is unavailable, ask IT
+about symlink permissions rather than approving with a different account.
+
+### Other commands
+
+`dotfile.ps1 rex-lan` is opt-in; see [Rex LAN setup and local access warning](../config/rex/README.md#windows--quanarch-over-lan-ssh).
 On Windows, `dotfile.ps1 update ai` pulls reviewed pins and installs AI tools
 and shared skills without updating other packages; `dotfile.ps1 doctor` checks
 the installation. There is no separate `ai` or `verify` command.

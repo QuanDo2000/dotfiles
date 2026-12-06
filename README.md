@@ -35,7 +35,7 @@ Requires PowerShell 5.1+ or 7 and WinGet. Close Anki and Obsidian, review [`boot
 & { $ErrorActionPreference = 'Stop'; if ((Get-ExecutionPolicy) -eq 'Restricted' -and (Get-ExecutionPolicy -Scope MachinePolicy) -eq 'Undefined' -and (Get-ExecutionPolicy -Scope UserPolicy) -eq 'Undefined') { Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force }; $tmp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('dotfiles-' + [guid]::NewGuid())); try { $script = Join-Path $tmp.FullName 'bootstrap.ps1'; Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri 'https://raw.githubusercontent.com/QuanDo2000/dotfiles/main/scripts/bootstrap.ps1' -OutFile $script; & $script; if ($LASTEXITCODE -ne 0) { throw "Bootstrap failed (exit code $LASTEXITCODE)." } } finally { Remove-Item -LiteralPath $tmp.FullName -Recurse -Force } }
 ```
 
-The script installs Git if missing, then clones to `$HOME\Documents\Projects\dotfiles` and runs setup. Windows may prompt for elevation.
+The script installs Git if missing, then clones to `$HOME\Documents\Projects\dotfiles` and runs setup. Package installers may prompt for elevation separately. [Config linking](docs/windows.md#windows-symlink-setup) asks at most once if your shell lacks symlink privileges.
 
 If PowerShell still blocks the script, see [execution-policy troubleshooting](docs/windows.md#powershell-execution-policy).
 

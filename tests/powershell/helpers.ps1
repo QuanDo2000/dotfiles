@@ -83,6 +83,7 @@ function Reset-DotfileState {
     $script:OverwriteAll = $false
     $script:BackupAll = $false
     $script:SkipAll = $false
+    $script:SymlinkPrivilegeChecked = $false
     $script:TestUserPath = ''
 }
 
