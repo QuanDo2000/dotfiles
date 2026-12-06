@@ -1,5 +1,6 @@
 {
   "releaseId": "782184c935072ead9c20b136772db0a7cf5d1571d6da144ea2f483a69e2bd296",
+  "npmDepsHash": "sha256-JAzjD+xS6610b6c3N+7EP4NheKUow639/Kmv+SkK+7U=",
   "node": {
     "version": "26.14.0",
     "abi": "147"

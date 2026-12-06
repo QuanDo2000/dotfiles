@@ -60,8 +60,11 @@ class PiPrefetchTests(unittest.TestCase):
         self.files = {
             'config/shared/ai/pi/extensions/package.json': json.dumps({'dependencies': {}}),
             'config/shared/ai/pi/extensions/package-lock.json': json.dumps({'packages': {}}),
-            'packages/pi-extensions-release.json': json.dumps({'releaseId': 'old-release', 'node': {'version': '22.1.0', 'abi': '127'}}),
-            'packages/pi-extensions.nix': 'npmDepsHash = "sha256-old=";\n',
+            'packages/pi-extensions-release.json': json.dumps({
+                'releaseId': 'old-release', 'npmDepsHash': 'sha256-' + 'B' * 43 + '=',
+                'node': {'version': '22.1.0', 'abi': '127'},
+            }),
+            'packages/pi-extensions.nix': 'inherit (pins) npmDepsHash;\n',
             'config/shared/ai/pi/settings.json': '{"release": "old-release"}\n',
         }
         for relative, text in self.files.items():
@@ -220,12 +223,15 @@ class PiPrefetchTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertGreaterEqual(err.count('Pi closure prefetch'), 3)
         self.assertIn('native nix diagnostic', err)
-        self.assertEqual((self.repo / 'packages/pi-extensions.nix').read_text(), f'npmDepsHash = "{HASH}";\n')
+        recipe = 'packages/pi-extensions.nix'
+        self.assertEqual((self.repo / recipe).read_text(), self.files[recipe])
         release = json.loads((self.repo / 'packages/pi-extensions-release.json').read_text())
+        self.assertEqual(release['npmDepsHash'], HASH)
         digest = hashlib.sha256((self.repo / 'config/shared/ai/pi/extensions/package-lock.json').read_bytes()).hexdigest()
         self.assertEqual(release['releaseId'], digest)
         self.assertEqual(release['node'], {'version': '22.1.0', 'abi': '127'})
-        self.assertIn(digest, (self.repo / 'config/shared/ai/pi/settings.json').read_text())
+        settings = 'config/shared/ai/pi/settings.json'
+        self.assertEqual((self.repo / settings).read_text(), self.files[settings])
 
     def test_errors_do_not_publish(self):
         for mode, message in [('nonzero', 'exit status 7'), ('missing', 'returned no hash'), ('overflow', 'stdout exceeded')]:

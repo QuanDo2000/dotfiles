@@ -365,7 +365,8 @@ test_home_manager_installs_anki() {
   assert_contains "$HOME_CONFIG" "anki.withAddons"
   assert_contains "$HOME_CONFIG" "ankiAddons.passfail2.withConfig"
   assert_contains "$HOME_CONFIG" 'pname = "zoom24";'
-  assert_contains "$HOME_CONFIG" 'https://ankiweb.net/shared/download/1923741581'
+  assert_contains "$HOME_CONFIG" '../packages/anki-zoom-release.json'
+  assert_contains "$(jq -r .url "$REPO_DIR/packages/anki-zoom-release.json")" 'https://ankiweb.net/shared/download/1923741581'
   assert_contains "$HYPR_CONFIG" 'hl.dsp.exec_cmd(app .. anki)'
 }
 
@@ -380,8 +381,9 @@ test_home_manager_installs_pinned_webcord_release() {
   assert_contains "$flake" 'webcord = final.callPackage ./packages/webcord-release.nix { };'
   assert_file_exists "$package"
   [[ -f "$package" ]] || return
-  assert_contains "$(<"$package")" 'version = "'
-  assert_contains "$(<"$package")" 'hash = "sha256-'
+  assert_contains "$(<"$package")" './webcord-release.json'
+  assert_contains "$(<"$package")" 'hash = release.sourceHash;'
+  assert_equals true "$(jq -r '.sourceHash | test("^sha256-[A-Za-z0-9+/]{43}=$")' "$REPO_DIR/packages/webcord-release.json")"
   assert_contains "$(<"$package")" "appimageTools.wrapType2"
 }
 

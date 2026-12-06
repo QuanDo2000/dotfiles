@@ -33,9 +33,6 @@ function Resolve-DotfilesDir($Override, $ScriptPath) {
 $script:DotfilesDir = Resolve-DotfilesDir $env:DOTFILES_DIR $PSCommandPath
 $script:RexPreviewId = 'Superlogical.RexServer.Preview'
 $script:RexWingetPackage = @('--id', $script:RexPreviewId, '--exact', '--source', 'rex', '--scope', 'user')
-$script:FiraCodeNerdFontVersion = '3.5.1'
-$script:FiraCodeNerdFontUrl = 'https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/FiraCode.zip'
-$script:FiraCodeNerdFontSha256 = '239395baf60c89b2eaf4862b6b09db0ef95605cd3e8eef51c00345822a81a665'
 
 # Human-readable output only; do not write log messages to the success stream.
 function Write-Log($label, [string]$msg, $color) {
@@ -417,17 +414,31 @@ function Grant-FontReadAccess($Path) {
     }
 }
 
+function Get-FiraCodeNerdFontRelease {
+    $path = Join-Path $script:DotfilesDir 'packages\firacode-nerd-font-release.json'
+    $pins = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+    $expectedUrl = "https://github.com/ryanoasis/nerd-fonts/releases/download/v$($pins.version)/FiraCode.zip"
+    if ($pins.version -isnot [string] -or $pins.version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+        $pins.url -isnot [string] -or $pins.url -cne $expectedUrl -or
+        $pins.sha256 -isnot [string] -or $pins.sha256 -cnotmatch '^[0-9a-f]{64}$') {
+        throw "Invalid FiraCode Nerd Font release manifest: $path"
+    }
+    return $pins
+}
+
 function InstallFiraCodeNerdFont {
     Info "Installing FiraCode Nerd Font..."
     if ($script:Dry) { return }
 
+    $pins = Get-FiraCodeNerdFontRelease
+    $version = $pins.version
     $fontDir = Join-Path $env:LOCALAPPDATA "Microsoft\Windows\Fonts"
     $styles = @('Bold', 'Light', 'Medium', 'Regular', 'Retina', 'SemiBold')
     $families = @('FiraCodeNerdFont', 'FiraCodeNerdFontMono', 'FiraCodeNerdFontPropo')
     $complete = $true
     foreach ($family in $families) {
         foreach ($style in $styles) {
-            if (-not (Test-Path -LiteralPath (Join-Path $fontDir "$family-$style-$script:FiraCodeNerdFontVersion.ttf") -PathType Leaf)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $fontDir "$family-$style-$version.ttf") -PathType Leaf)) {
                 $complete = $false
                 break
             }
@@ -440,19 +451,19 @@ function InstallFiraCodeNerdFont {
         foreach ($family in $families) {
             foreach ($style in $styles) {
                 $baseName = "$family-$style"
-                $target = Join-Path $fontDir "$baseName-$script:FiraCodeNerdFontVersion.ttf"
+                $target = Join-Path $fontDir "$baseName-$version.ttf"
                 New-ItemProperty -Path $registry -Name "$baseName (TrueType)" -Value $target -Force | Out-Null
             }
         }
-        Success "FiraCode Nerd Font $script:FiraCodeNerdFontVersion already installed"
+        Success "FiraCode Nerd Font $version already installed"
         return
     }
 
     $archive = Join-Path ([IO.Path]::GetTempPath()) "FiraCode-$([Guid]::NewGuid().ToString('N')).zip"
     $extract = Join-Path ([IO.Path]::GetTempPath()) "FiraCode-$([Guid]::NewGuid().ToString('N'))"
     try {
-        Invoke-WebRequest -Uri $script:FiraCodeNerdFontUrl -OutFile $archive -UseBasicParsing
-        if ((Get-FileSha256 $archive) -ne $script:FiraCodeNerdFontSha256) {
+        Invoke-WebRequest -Uri $pins.url -OutFile $archive -UseBasicParsing
+        if ((Get-FileSha256 $archive) -ne $pins.sha256) {
             throw "FiraCode Nerd Font checksum mismatch"
         }
         Expand-Archive -LiteralPath $archive -DestinationPath $extract
@@ -462,7 +473,7 @@ function InstallFiraCodeNerdFont {
         New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
         Grant-FontReadAccess $fontDir
         foreach ($font in $fonts) {
-            $targetName = "$($font.BaseName)-$script:FiraCodeNerdFontVersion$($font.Extension)"
+            $targetName = "$($font.BaseName)-$version$($font.Extension)"
             $target = Join-Path $fontDir $targetName
             if (-not (Test-Path -LiteralPath $target) -or (Get-FileSha256 $font.FullName) -ne (Get-FileSha256 $target)) {
                 Copy-Item -LiteralPath $font.FullName -Destination $target -Force
@@ -548,15 +559,107 @@ function Get-AnkiAddonInstallHint($Addons) {
     return "Missing required Anki add-ons: $names. Install them via Anki: Tools > Add-ons > Get Add-ons. Then close Anki and retry."
 }
 
+function Expand-AnkiAddonArchive($Archive, $Destination) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+    try {
+        if ($zip.Entries.Count -gt 1000) { throw 'Anki add-on archive has too many files' }
+        $unpacked = 0L
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName
+            if ($name.EndsWith('/')) { $name = $name.Substring(0, $name.Length - 1) }
+            foreach ($part in $name.Split('/')) {
+                if (!$part -or $part -match '[\\:\x00-\x1f<>"|?*]|[. ]\z' -or
+                    $part -match '^(CON|PRN|AUX|NUL|CON(IN|OUT)\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(\.|$)') {
+                    throw "Unsafe path in Anki add-on archive: $name"
+                }
+            }
+            if ($name -ieq 'meta.json' -or -not $seen.Add($name)) {
+                throw "Reserved or duplicate path in Anki add-on archive: $name"
+            }
+            $unpacked += $entry.Length
+            if ($unpacked -gt 64MB) { throw 'Anki add-on archive exceeds the unpacked size limit' }
+        }
+    } finally { $zip.Dispose() }
+    Expand-Archive -LiteralPath $Archive -DestinationPath $Destination
+}
+
+function Install-MissingAnkiAddon($Addon) {
+    $pin = $Addon.archive
+    if ($Addon.id -cnotmatch '\A[0-9]+\z' -or $pin.sha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
+        $pin.mod -cnotmatch '\A[1-9][0-9]{0,11}\z' -or $pin.min_point_version -cnotmatch '\A[0-9]{1,8}\z' -or
+        $pin.max_point_version -cnotmatch '\A-?[0-9]{1,8}\z' -or $pin.branch_index -cnotmatch '\A[0-9]{1,4}\z') {
+        throw 'No valid reviewed Anki add-on archive pin'
+    }
+    $root = Join-Path $env:APPDATA 'Anki2/addons21'
+    $target = Join-Path $root $Addon.id
+    Assert-NoReparsePointPath $target 'Anki add-on destination'
+    if (Test-Path -LiteralPath $target) { throw 'Existing add-on directory has no entry point; leaving it untouched' }
+    Assert-AnkiClosed
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    # Stage beside addons21, on the same volume but where Anki cannot load it.
+    $stage = Join-Path (Split-Path $root -Parent) ('.dotfile-anki-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    try {
+        $archive = Join-Path $stage 'addon.zip'
+        $payload = Join-Path $stage 'addon'
+        $url = "https://ankiweb.net/svc/shared/download-addon/$($Addon.id)?t=$($pin.mod)&minpt=$($pin.min_point_version)&maxpt=$($pin.max_point_version)&bidx=$($pin.branch_index)"
+        Info "Installing missing Anki add-on: $($Addon.name) ($($Addon.id))"
+        Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30
+        if ((Get-FileSha256 $archive) -cne $pin.sha256) { throw 'AnkiWeb archive checksum mismatch' }
+        Expand-AnkiAddonArchive $archive $payload
+        if (-not (Test-Path -LiteralPath (Join-Path $payload '__init__.py') -PathType Leaf)) {
+            throw 'Anki add-on archive has no root __init__.py'
+        }
+        $meta = [ordered]@{
+            name = $Addon.name
+            mod = [long]$pin.mod
+            min_point_version = [int]$pin.min_point_version
+            max_point_version = [int]$pin.max_point_version
+            branch_index = [int]$pin.branch_index
+            config = $Addon.config
+        }
+        $manifestPath = Join-Path $payload 'manifest.json'
+        if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+            $manifest = Get-Content -Raw -LiteralPath $manifestPath -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $manifest.conflicts) {
+                if ($manifest.conflicts -isnot [array]) { throw 'Invalid Anki add-on conflict list' }
+                foreach ($conflict in $manifest.conflicts) {
+                    if ($conflict -cnotmatch '\A[A-Za-z0-9_-]+\z') { throw 'Invalid conflicting Anki add-on name' }
+                    if (Test-Path -LiteralPath (Join-Path $root "$conflict/__init__.py") -PathType Leaf) {
+                        throw "Conflicting add-on '$conflict' is installed; resolve it in Anki first"
+                    }
+                }
+                $meta.conflicts = $manifest.conflicts
+            }
+        }
+        [IO.File]::WriteAllText((Join-Path $payload 'meta.json'), ($meta | ConvertTo-Json -Depth 100 -WarningAction Stop), [Text.UTF8Encoding]::new($false))
+        Assert-AnkiClosed
+        Assert-NoReparsePointPath $target 'Anki add-on destination'
+        # Directory.Move fails (rather than overwriting) if another installer wins the race.
+        [IO.Directory]::Move($payload, $target)
+    } finally { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 function Sync-AnkiAddonSettings([System.Collections.Generic.List[string]]$UpdateFailures) {
     Info 'Syncing managed Anki add-on settings...'
     if ($script:Dry) { return }
     Assert-AnkiClosed
     $addons = Get-Content -Raw -LiteralPath (Join-Path $script:DotfilesDir 'config/windows/anki-addons.json') -Encoding UTF8 | ConvertFrom-Json
     $missing = @()
+    $installErrors = @()
     foreach ($addon in $addons) {
         $state = Get-AnkiAddonState $addon
-        if (-not $state) { $missing += $addon; continue }
+        if (-not $state) {
+            try {
+                Install-MissingAnkiAddon $addon
+            } catch {
+                $missing += $addon
+                $installErrors += "$($addon.name) ($($addon.id)): $($_.Exception.Message)"
+            }
+            continue  # A fresh install already includes managed settings.
+        }
         $meta = $state.Metadata
         $legacy = $null -ne $meta.PSObject.Properties['dotfile_sha256']
         if (-not $legacy -and -not $meta.disabled -and $state.ChangedSettings.Count -eq 0) { continue }
@@ -581,7 +684,7 @@ function Sync-AnkiAddonSettings([System.Collections.Generic.List[string]]$Update
         } finally { Remove-Item -LiteralPath $temp -ErrorAction SilentlyContinue }
     }
     if ($missing.Count -gt 0) {
-        $hint = Get-AnkiAddonInstallHint $missing
+        $hint = ($installErrors + (Get-AnkiAddonInstallHint $missing)) -join "`n"
         if ($null -eq $UpdateFailures) { throw $hint }
         $UpdateFailures.Add($hint)
         Warn "$hint Continuing with remaining updates."
@@ -659,38 +762,29 @@ function InstallManagedPackages {
     InstallAi
 }
 
-function Get-PinnedPiVersion {
-    $lockPath = Join-Path $script:DotfilesDir 'packages\pi-agent-npm-shrinkwrap.json'
-    if (-not (Test-Path -LiteralPath $lockPath)) { throw "Missing Pi package lock: $lockPath" }
-    $content = Get-Content -Raw -LiteralPath $lockPath
-    $packagesIndex = $content.IndexOf('"packages"', [StringComparison]::Ordinal)
-    if ($packagesIndex -lt 0) { throw "Failed to parse pinned Pi package lock: $lockPath" }
-    try { $root = ($content.Substring(0, $packagesIndex) + '"packages": {}}') | ConvertFrom-Json } catch { throw "Failed to parse pinned Pi package lock: $lockPath" }
-    $version = [string]$root.version
-    if ([string]$root.name -ne '@earendil-works/pi-coding-agent' -or $version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
-        throw "Invalid pinned Pi package lock: $lockPath"
+function Get-PinnedPiRelease {
+    $path = Join-Path $script:DotfilesDir 'packages\pi-agent-release.json'
+    $pins = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+    $versionPattern = '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$'
+    $hashPattern = '^sha256-[A-Za-z0-9+/]{43}=$'
+    if ($pins.version -isnot [string] -or $pins.version -cnotmatch $versionPattern -or
+        $pins.sourceHash -isnot [string] -or $pins.sourceHash -cnotmatch $hashPattern -or
+        $pins.npmDepsHash -isnot [string] -or $pins.npmDepsHash -cnotmatch $hashPattern) {
+        throw "Invalid Pi release manifest: $path"
     }
-    return $version
+    return $pins
 }
 
 function Report-PiUpdateStatus($PinnedVersion) {
     try {
         $latest = [string](Invoke-RestMethod -Uri 'https://registry.npmjs.org/@earendil-works%2fpi-coding-agent/latest' -UseBasicParsing).version
-        if ($latest -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'npm returned an invalid Pi version' }
+        if ($latest -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') { throw 'npm returned an invalid Pi version' }
         if ($latest -ne $PinnedVersion) {
             Info "Pi $latest is available but the latest reviewed pin is $PinnedVersion. Windows installs only published reviewed pins."
         }
     } catch {
         Info "Could not check the latest Pi release: $($_.Exception.Message)"
     }
-}
-
-function Get-PinnedPiSourceHash {
-    $packagePath = Join-Path $script:DotfilesDir 'packages\pi-agent.nix'
-    $content = Get-Content -Raw -LiteralPath $packagePath
-    $match = [regex]::Match($content, '(?m)^\s*hash\s*=\s*"(sha256-[A-Za-z0-9+/=]+)";')
-    if (-not $match.Success) { throw "Pi package source hash missing: $packagePath" }
-    return $match.Groups[1].Value
 }
 
 function Get-PiSourceDigest($Expected) {
@@ -704,16 +798,6 @@ function Test-PiSourceHash($Stream, $Expected) {
     $actual = [Security.Cryptography.SHA256]::Create().ComputeHash($Stream)
     $Stream.Position = 0
     return [Convert]::ToBase64String($actual) -ceq [Convert]::ToBase64String((Get-PiSourceDigest $Expected))
-}
-
-function Compare-PiPackageLocks($EmbeddedLock, $ReviewedLock, $WorkingDirectory) {
-    $comparison = Join-Path $WorkingDirectory ".pi-lock-compare.$([Guid]::NewGuid().ToString('N')).cjs"
-    try {
-        [IO.File]::WriteAllText($comparison, 'const fs=require("fs");const clean=v=>Array.isArray(v)?v.map(clean):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).filter(k=>k!=="integrity").sort().map(k=>[k,clean(v[k])])):v;const a=clean(JSON.parse(fs.readFileSync(process.argv[2],"utf8")));const b=clean(JSON.parse(fs.readFileSync(process.argv[3],"utf8")));process.exit(JSON.stringify(a)===JSON.stringify(b)?0:1);', [Text.Encoding]::ASCII)
-        Invoke-NativeChecked 'Pi embedded npm shrinkwrap mismatch' { node $comparison $EmbeddedLock $ReviewedLock }
-    } finally {
-        Remove-Item -LiteralPath $comparison -Force -ErrorAction SilentlyContinue
-    }
 }
 
 function Test-PiExtensionsRelease($ReleaseDir, $Pins) {
@@ -872,10 +956,15 @@ function InstallPi {
     param([switch]$Update)
     Info "Installing Pi coding agent..."
     if ($script:Dry) { return }
-    $version = Get-PinnedPiVersion
+    $pins = Get-PinnedPiRelease
+    $version = $pins.version
     $lockPath = Join-Path $script:DotfilesDir 'packages\pi-agent-npm-shrinkwrap.json'
+    $packageHelper = Join-Path $script:DotfilesDir 'scripts\pi_package.py'
+    Invoke-NativeChecked 'Pi release and reviewed shrinkwrap do not match' {
+        py -3.14 $packageHelper check-lock $lockPath $version
+    }
     $shrinkwrap = Get-Content -Raw -LiteralPath $lockPath
-    $sourceHash = Get-PinnedPiSourceHash
+    $sourceHash = $pins.sourceHash
     $releaseId = -join ((Get-PiSourceDigest $sourceHash) | ForEach-Object { $_.ToString('x2') })
     $root = Join-Path $env:LOCALAPPDATA 'dotfiles\pi'
     $releases = Join-Path $root 'releases'
@@ -900,13 +989,15 @@ function InstallPi {
                 $embeddedLock = Join-Path $package 'npm-shrinkwrap.json'
                 # Some upstream releases omit shrinkwrap; the reviewed repository lock remains authoritative.
                 if (Test-Path -LiteralPath $embeddedLock) {
-                    Compare-PiPackageLocks $embeddedLock $lockPath $stage
+                    Invoke-NativeChecked 'Pi embedded npm shrinkwrap mismatch' {
+                        py -3.14 $packageHelper compare-locks $embeddedLock $lockPath
+                    }
                 }
                 Copy-Item -LiteralPath $lockPath -Destination $embeddedLock -Force
                 $manifestPath = Join-Path $package 'package.json'
-                $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-                $manifest.PSObject.Properties.Remove('devDependencies')
-                [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 100), [Text.UTF8Encoding]::new($false))
+                Invoke-NativeChecked 'Failed to prepare Pi package metadata' {
+                    py -3.14 $packageHelper strip-dev-dependencies $manifestPath
+                }
                 Invoke-NativeChecked 'Pi npm ci failed' { npm ci --prefix $package --omit=dev --ignore-scripts }
                 if ((Get-Content -Raw -LiteralPath $embeddedLock) -cne $shrinkwrap) { throw 'Pi npm install changed the reviewed shrinkwrap' }
                 RepairPiCompactionSteering (Join-Path $package 'dist\core\agent-session.js')
@@ -1073,7 +1164,8 @@ function SyncPiConfigs {
                 throw "Pi config destination is a directory: $destination"
             }
         }
-        if (-not (Test-Path -LiteralPath $target)) {
+        $hasTarget = Test-Path -LiteralPath $target
+        if (-not $hasTarget -and $name -ne 'settings.json') {
             Copy-FileWithRollback $source $target "Pi $name target copy"
             Copy-FileWithRollback $source $base "Pi $name baseline copy"
             continue
@@ -1084,9 +1176,13 @@ function SyncPiConfigs {
         }
 
         $mergeScript = Join-Path $script:DotfilesDir "scripts\seed_merge\pi.py"
-        $applySeed = if ((Get-Item -LiteralPath $source).IsReadOnly) { "" } else { $source }
+        $applySeed = if (-not $hasTarget -or (Get-Item -LiteralPath $source).IsReadOnly) { "-" } else { $source }
+        $mergeArgs = @($target, $source, $applySeed, $base)
+        if ($name -eq 'settings.json') {
+            $mergeArgs += @('--extension-release', (Join-Path $script:DotfilesDir 'packages\pi-extensions-release.json'))
+        }
         Invoke-NativeChecked "Pi $name seed comparison failed" {
-            py -3.14 $mergeScript $target $source $applySeed $base
+            py -3.14 $mergeScript @mergeArgs
         }
     }
 
@@ -1207,15 +1303,28 @@ function Install-DirectoryWithRollback($Source, $Destination, [string[]]$Require
     }
 }
 
+function Get-AiInstallManifest {
+    $path = Join-Path $script:DotfilesDir 'config\shared\ai\install-manifest.json'
+    Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+}
+
+function Join-AiManifestPath($Root, $RelativePath) {
+    if ($RelativePath -isnot [string] -or $RelativePath -cnotmatch '\A[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\z' -or
+        ($RelativePath -split '/') -contains '.' -or ($RelativePath -split '/') -contains '..') {
+        throw "Invalid AI install manifest path: $RelativePath"
+    }
+    Join-Path $Root $RelativePath
+}
+
 function SyncAiInstructions {
     if ($script:Dry) { return }
 
     $sourceDir = Join-Path $script:DotfilesDir 'config\shared\ai'
-    foreach ($relative in @('.pi\agent\AGENTS.md', '.hermes\SOUL.md')) {
-        $name = Split-Path $relative -Leaf
-        $source = Join-Path $sourceDir $name
+    foreach ($spec in (Get-AiInstallManifest).instructions) {
+        $source = Join-AiManifestPath $sourceDir $spec.source
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { continue }
-        $target = Join-Path $env:USERPROFILE $relative
+        $target = Join-AiManifestPath $env:USERPROFILE $spec.target
+        $name = Split-Path $target -Leaf
         New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
         Copy-FileWithRollback $source $target "Agent instructions ($name)" -KeepBackup
     }
@@ -1225,14 +1334,14 @@ function SyncAiSkills {
     if ($script:Dry) { return }
 
     $sourceDir = Join-Path $script:DotfilesDir 'config\shared\ai'
-    foreach ($spec in @(
-        @{ Source = 'skills'; Target = '.agents\skills'; Backup = 'shared' }
-        @{ Source = 'hermes\skills'; Target = '.hermes\skills'; Backup = 'hermes' }
-    )) {
-        $root = Join-Path $sourceDir $spec.Source
+    foreach ($spec in (Get-AiInstallManifest).skillSets) {
+        $root = Join-AiManifestPath $sourceDir $spec.source
         if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
-        $target = Join-Path $env:USERPROFILE $spec.Target
-        $backup = Join-Path $env:LOCALAPPDATA "dotfiles\skill-backups\$($spec.Backup)"
+        $target = Join-AiManifestPath $env:USERPROFILE $spec.target
+        if ($spec.backup -isnot [string] -or $spec.backup -cnotmatch '\A[A-Za-z0-9_-]+\z') {
+            throw "Invalid AI skill backup name: $($spec.backup)"
+        }
+        $backup = Join-Path $env:LOCALAPPDATA "dotfiles\skill-backups\$($spec.backup)"
         foreach ($skill in Get-ChildItem -LiteralPath $root -Directory | Where-Object { -not $_.Name.StartsWith('.') }) {
             if (-not (Test-Path -LiteralPath (Join-Path $skill.FullName 'SKILL.md') -PathType Leaf)) { continue }
             Install-DirectoryWithRollback $skill.FullName (Join-Path $target $skill.Name) @('SKILL.md') "Skill ($($skill.Name))" $backup
@@ -1292,7 +1401,7 @@ function Sync-NeovimPlugins {
     $previousSync = $env:DOTFILE_NVIM_SYNC
     try {
         $env:DOTFILE_NVIM_SYNC = '0'
-        $probe = (& $nvim --headless "+lua if require('config.sync').runtime_complete() then print('RAW_NEOVIM_SYNC_CURRENT') end" "+qa" 2>&1) -join "`n"
+        $probe = (& $nvim --headless "+lua require('config.sync').report_current()" "+qa" 2>&1) -join "`n"
         $probeExitCode = $LASTEXITCODE
         if ($probeExitCode -eq 0 -and $probe.Contains('RAW_NEOVIM_SYNC_CURRENT')) {
             Info "Neovim plugins and tools already current"
@@ -1300,7 +1409,7 @@ function Sync-NeovimPlugins {
         }
 
         $env:DOTFILE_NVIM_SYNC = '1'
-        $output = (& $nvim --headless "+lua local sync = require('config.sync'); sync.plugins(false); sync.tools(); sync.parsers(); print('RAW_NEOVIM_SYNC_OK')" "+qa" 2>&1) -join "`n"
+        $output = (& $nvim --headless "+lua require('config.sync').restore_runtime(false)" "+qa" 2>&1) -join "`n"
         $exitCode = $LASTEXITCODE
     } finally {
         if ($null -eq $previousSync) {

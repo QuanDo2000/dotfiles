@@ -275,4 +275,29 @@ vim.fn.has = has
 vim.fn.delete(lockfile)
 vim.fn.delete(lazy_options.root, "rf")
 vim.fn.delete(parser_info_dir, "rf")
+
+-- Wrapper entrypoints preserve the probe/restore markers and cleanup option.
+local printed, ready = {}, false
+local native_print = print
+print = function(message) printed[#printed + 1] = message end
+sync.runtime_complete = function() return ready end
+sync.report_current()
+assert(#printed == 0, "a stale probe must not report success")
+ready = true
+sync.report_current()
+assert(printed[1] == "RAW_NEOVIM_SYNC_CURRENT")
+
+sync.plugins = function(clean) print("clean=" .. tostring(clean)) end
+sync.tools = function() print("tools") end
+sync.parsers = function() print("parsers") end
+for _, clean in ipairs({ true, false }) do
+  printed = {}
+  sync.restore_runtime(clean)
+  assert(table.concat(printed, ",") == "clean=" .. tostring(clean) .. ",tools,parsers,RAW_NEOVIM_SYNC_OK")
+end
+printed = {}
+sync.tools = function() error("tool failure") end
+assert(not pcall(sync.restore_runtime, false), "restore must propagate failures")
+assert(table.concat(printed, ",") == "clean=false", "failed restore must not print success")
+print = native_print
 print("NVIM_SYNC_OK")

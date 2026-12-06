@@ -204,10 +204,22 @@ function _load_nix_profile {
   done
 }
 
-# Fixed official release archives; verify before extraction or execution.
-NIX_BOOTSTRAP_VERSION="2.35.3"
-NIX_INSTALLER_X86_64_LINUX_SHA256="6ce3ce3703fdc241b560cba401c5d338042122fe5b1a81e07bf1a623f259eba0"
-NIX_INSTALLER_AARCH64_DARWIN_SHA256="3aa2e1ae2293f0ca6dc2dde74e52809e6b4a186a74302c8b6392f5efd433901d"
+# Parse fixed-format pin data before Python, jq, or Nix is available.
+# Do not source the data or accept environment overrides.
+function _read_nix_installer_pins {
+  local file="$1" version linux darwin extra=''
+  [[ -f "$file" ]] || return 1
+  {
+    IFS= read -r version && IFS= read -r linux && IFS= read -r darwin || return 1
+    if IFS= read -r extra || [[ -n "$extra" ]]; then return 1; fi
+  } < "$file" || return 1
+  [[ "$version" =~ ^version=[0-9]+\.[0-9]+\.[0-9]+$ \
+    && "$linux" =~ ^x86_64-linux=[0-9a-f]{64}$ \
+    && "$darwin" =~ ^aarch64-darwin=[0-9a-f]{64}$ ]] || return 1
+  NIX_BOOTSTRAP_VERSION="${version#*=}"
+  NIX_INSTALLER_X86_64_LINUX_SHA256="${linux#*=}"
+  NIX_INSTALLER_AARCH64_DARWIN_SHA256="${darwin#*=}"
+}
 
 function _nix_installer_target {
   case "$(uname -s):$(uname -m)" in
@@ -248,6 +260,9 @@ function _file_sha256 {
 }
 
 function _install_nix {
+  local NIX_BOOTSTRAP_VERSION NIX_INSTALLER_X86_64_LINUX_SHA256 NIX_INSTALLER_AARCH64_DARWIN_SHA256
+  _read_nix_installer_pins "$DOTFILES_DIR/packages/nix-installer-pins.txt" \
+    || fail "Invalid or missing Nix installer pins"
   if [[ "$DRY" == "true" ]]; then
     info "Would install upstream Nix $NIX_BOOTSTRAP_VERSION (multi-user)"
     return
@@ -465,13 +480,13 @@ function _sync_neovim {
   info "Restoring Neovim plugins and tools..."
   local output
 
-  if output="$(DOTFILE_NVIM_SYNC=0 nvim --headless "+lua if require('config.sync').runtime_complete() then print('RAW_NEOVIM_SYNC_CURRENT') end" +qa 2>&1)" \
+  if output="$(DOTFILE_NVIM_SYNC=0 nvim --headless "+lua require('config.sync').report_current()" +qa 2>&1)" \
     && [[ "$output" == *RAW_NEOVIM_SYNC_CURRENT* ]]; then
     info "Neovim plugins and tools already current"
     return
   fi
 
-  if ! output="$(DOTFILE_NVIM_SYNC=1 nvim --headless "+lua local sync = require('config.sync'); sync.plugins(true); sync.tools(); sync.parsers(); print('RAW_NEOVIM_SYNC_OK')" +qa 2>&1)"; then
+  if ! output="$(DOTFILE_NVIM_SYNC=1 nvim --headless "+lua require('config.sync').restore_runtime(true)" +qa 2>&1)"; then
     NEOVIM_SYNC_ERROR="Neovim plugin or tool sync failed:\n$output"
     return 1
   fi

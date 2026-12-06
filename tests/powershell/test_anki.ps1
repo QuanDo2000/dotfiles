@@ -8,10 +8,10 @@ function TestSetup {
         Set-FunctionMock $name { }
     }
     Set-CommandMock 'Get-Process' { }
-    Set-CommandMock 'Invoke-WebRequest' { throw 'Dotfiles must not download Anki add-ons' }
-    $manifest = Join-Path $script:DotfilesDir 'config/windows/anki-addons.json'
-    New-Item -ItemType Directory -Force -Path (Split-Path $manifest) | Out-Null
-    '[{"id":"876946123","name":"Pass/Fail 2","config":{"good_button_name":"Pass"}}]' | Set-Content $manifest
+    Set-CommandMock 'Invoke-WebRequest' { throw 'Unexpected Anki add-on download' }
+    $script:AnkiManifest = Join-Path $script:DotfilesDir 'config/windows/anki-addons.json'
+    New-Item -ItemType Directory -Force -Path (Split-Path $script:AnkiManifest) | Out-Null
+    '[{"id":"876946123","name":"Pass/Fail 2","config":{"good_button_name":"Pass"}}]' | Set-Content $script:AnkiManifest
     $script:AnkiRoot = Join-Path $env:APPDATA 'Anki2/addons21'
     $script:AnkiAddon = Join-Path $script:AnkiRoot '876946123'
 }
@@ -21,6 +21,101 @@ function TestTeardown {
     foreach ($name in 'Get-Process', 'Invoke-WebRequest', 'winget') { Clear-CommandMock $name }
     $script:DotfilesDir = $script:AnkiOriginalDir
     Clear-TestEnv
+}
+
+function Set-TestAnkiArchive($Entry = '__init__.py', [switch]$BadChecksum, [switch]$ConflictingAddon) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $script:AnkiTestArchive = Join-Path $script:_TestTmp.FullName 'addon.zip'
+    $archive = [IO.Compression.ZipFile]::Open($script:AnkiTestArchive, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $writer = [IO.StreamWriter]::new($archive.CreateEntry($Entry).Open())
+        try { $writer.WriteLine('# downloaded Anki code') } finally { $writer.Dispose() }
+        if ($ConflictingAddon) {
+            $writer = [IO.StreamWriter]::new($archive.CreateEntry('manifest.json').Open())
+            try { $writer.Write('{"conflicts":["conflicting-addon"]}') } finally { $writer.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+    $sha = if ($BadChecksum) { '0' * 64 } else { Get-FileSha256 $script:AnkiTestArchive }
+    $entry = @{ id = '876946123'; name = 'Pass/Fail 2'; config = @{ good_button_name = 'Pass' }; archive = @{
+        sha256 = $sha; mod = 1717466194; min_point_version = 15; max_point_version = 66; branch_index = 0
+    } }
+    ConvertTo-Json -Depth 10 -InputObject @($entry) | Set-Content -LiteralPath $script:AnkiManifest
+    $script:AnkiDownloads = 0
+    Set-CommandMock 'Invoke-WebRequest' {
+        param($Uri, $OutFile, [switch]$UseBasicParsing, $MaximumRedirection, $TimeoutSec)
+        $script:AnkiDownloads++
+        Assert-Equals 'https://ankiweb.net/svc/shared/download-addon/876946123?t=1717466194&minpt=15&maxpt=66&bidx=0' $Uri
+        Assert-Equals 0 $MaximumRedirection
+        Copy-Item -LiteralPath $script:AnkiTestArchive -Destination $OutFile
+    }
+}
+
+function test_anki_installs_verified_missing_code_and_never_downloads_it_again {
+    Set-TestAnkiArchive
+    InstallManagedPackages
+    InstallManagedPackages
+    Assert-Equals 1 $script:AnkiDownloads
+    Assert-Equals '# downloaded Anki code' (Get-Content "$script:AnkiAddon/__init__.py")
+    $meta = Get-Content -Raw "$script:AnkiAddon/meta.json" | ConvertFrom-Json
+    Assert-Equals 'Pass' $meta.config.good_button_name
+    Assert-Equals 1717466194 $meta.mod
+    Assert-Equals 15 $meta.min_point_version
+    Assert-Equals 66 $meta.max_point_version
+    Assert-Equals 0 $meta.branch_index
+    Assert-False ($null -ne $meta.PSObject.Properties['update_enabled']) 'leave native updates enabled by default'
+    Assert-Equals 0 @(Get-ChildItem -Force -LiteralPath (Split-Path $script:AnkiRoot) -Filter '.dotfile-anki-*').Count
+}
+
+function test_anki_rejects_bad_checksum_before_publishing {
+    Set-TestAnkiArchive -BadChecksum
+    $message = try { InstallManagedPackages; '' } catch { $_.Exception.Message }
+    Assert-Contains $message 'archive checksum mismatch'
+    Assert-Contains $message 'Tools > Add-ons > Get Add-ons'
+    Assert-False (Test-Path -LiteralPath $script:AnkiAddon)
+    Assert-Equals 0 @(Get-ChildItem -Force -LiteralPath (Split-Path $script:AnkiRoot) -Filter '.dotfile-anki-*').Count
+}
+
+function test_anki_rejects_path_traversal_in_pinned_archive {
+    Set-TestAnkiArchive '../outside.py'
+    $message = try { InstallManagedPackages; '' } catch { $_.Exception.Message }
+    Assert-Contains $message 'Unsafe path in Anki add-on archive'
+    Assert-False (Test-Path -LiteralPath $script:AnkiAddon)
+}
+
+function test_anki_does_not_replace_incomplete_addon_directory {
+    Set-TestAnkiArchive
+    New-Item -ItemType Directory -Path "$script:AnkiAddon/user_files" -Force | Out-Null
+    'keep' | Set-Content "$script:AnkiAddon/user_files/data.txt"
+    $message = try { InstallManagedPackages; '' } catch { $_.Exception.Message }
+    Assert-Contains $message 'leaving it untouched'
+    Assert-Equals 0 $script:AnkiDownloads
+    Assert-Equals 'keep' (Get-Content "$script:AnkiAddon/user_files/data.txt")
+}
+
+function test_anki_does_not_overwrite_an_addon_installed_during_download {
+    Set-TestAnkiArchive
+    Set-CommandMock 'Invoke-WebRequest' {
+        param($Uri, $OutFile, [switch]$UseBasicParsing, $MaximumRedirection, $TimeoutSec)
+        Copy-Item -LiteralPath $script:AnkiTestArchive -Destination $OutFile
+        New-Item -ItemType Directory -Path $script:AnkiAddon | Out-Null
+        'concurrent install' | Set-Content (Join-Path $script:AnkiAddon '__init__.py')
+    }
+    $message = try { InstallManagedPackages; '' } catch { $_.Exception.Message }
+    Assert-Contains $message 'Missing required Anki add-ons'
+    Assert-Equals 'concurrent install' (Get-Content (Join-Path $script:AnkiAddon '__init__.py'))
+    Assert-False (Test-Path -LiteralPath (Join-Path $script:AnkiAddon 'meta.json'))
+    Assert-Equals 0 @(Get-ChildItem -Force -LiteralPath (Split-Path $script:AnkiRoot) -Filter '.dotfile-anki-*').Count
+}
+
+function test_anki_does_not_override_an_installed_conflicting_addon {
+    Set-TestAnkiArchive -ConflictingAddon
+    $other = Join-Path $script:AnkiRoot 'conflicting-addon'
+    New-Item -ItemType Directory -Path $other -Force | Out-Null
+    'existing' | Set-Content (Join-Path $other '__init__.py')
+    $message = try { InstallManagedPackages; '' } catch { $_.Exception.Message }
+    Assert-Contains $message "Conflicting add-on 'conflicting-addon' is installed"
+    Assert-False (Test-Path -LiteralPath $script:AnkiAddon)
+    Assert-Equals 'existing' (Get-Content (Join-Path $other '__init__.py'))
 }
 
 function test_anki_doctor_reports_settings_but_not_code_drift {

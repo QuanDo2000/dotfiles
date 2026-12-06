@@ -70,29 +70,64 @@ link_valid_core_dotfiles() {
 }
 
 test_doctor_recovers_interrupted_release_transaction() {
-  mkdir -p "$DOTFILES_DIR/packages/.pi-update.transaction"
-  printf 'new package\n' > "$DOTFILES_DIR/packages/pi-agent.nix"
+  local transaction="$DOTFILES_DIR/packages/.pi-release-update.transaction"
+  mkdir -p "$transaction"
+  printf 'new package\n' > "$DOTFILES_DIR/packages/pi-agent-release.json"
   printf 'new lock\n' > "$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json"
-  printf '99999999|dead\n' > "$DOTFILES_DIR/packages/.pi-update.transaction/pid"
-  printf 'prepared\n' > "$DOTFILES_DIR/packages/.pi-update.transaction/state"
-  printf 'old package\n' > "$DOTFILES_DIR/packages/.pi-update.transaction/package.backup"
-  printf 'old lock\n' > "$DOTFILES_DIR/packages/.pi-update.transaction/lock.backup"
+  printf '99999999|dead\n' > "$transaction/pid"
+  printf 'prepared\n' > "$transaction/state"
+  printf 'old package\n' > "$transaction/package.backup"
+  printf 'old lock\n' > "$transaction/lock.backup"
 
   local output
   output="$(_check_release_transactions 2>&1)"
 
   assert_contains "$output" "Recovered interrupted Pi package update"
-  assert_equals "old package" "$(<"$DOTFILES_DIR/packages/pi-agent.nix")"
+  assert_equals "old package" "$(<"$DOTFILES_DIR/packages/pi-agent-release.json")"
   assert_equals "old lock" "$(<"$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json")"
 }
 
+test_doctor_does_not_restore_legacy_pi_journal_into_manifest() {
+  local errors=0 transaction="$DOTFILES_DIR/packages/.pi-update.transaction"
+  mkdir -p "$transaction"
+  printf 'manifest\n' > "$DOTFILES_DIR/packages/pi-agent-release.json"
+  printf 'prepared\n' > "$transaction/state"
+  printf 'Nix recipe backup\n' > "$transaction/package.backup"
+
+  _check_release_transactions > "$TEST_TMPDIR/legacy-recovery.log" 2>&1
+
+  assert_equals 1 "$errors"
+  assert_contains "$(<"$TEST_TMPDIR/legacy-recovery.log")" "Interrupted legacy Pi update"
+  assert_equals manifest "$(<"$DOTFILES_DIR/packages/pi-agent-release.json")"
+  assert_file_exists "$transaction/package.backup"
+}
+
+test_doctor_recovers_obsidian_manifest_and_lock_together() {
+  local dir="$DOTFILES_DIR/packages" journal="$DOTFILES_DIR/packages/.obsidian-release-update.transaction"
+  mkdir -p "$journal"
+  printf 'new manifest\n' > "$dir/obsidian-headless-release.json"
+  printf 'new lock\n' > "$dir/obsidian-headless-package-lock.json"
+  printf 'unchanged recipe\n' > "$dir/obsidian-headless.nix"
+  printf '99999999|dead\n' > "$journal/pid"
+  printf 'prepared\n' > "$journal/state"
+  printf 'old manifest\n' > "$journal/package.backup"
+  printf 'old lock\n' > "$journal/lock.backup"
+
+  local output
+  output="$(_check_release_transactions 2>&1)"
+  assert_contains "$output" 'Recovered interrupted Obsidian Headless package update'
+  assert_equals 'old manifest' "$(<"$dir/obsidian-headless-release.json")"
+  assert_equals 'old lock' "$(<"$dir/obsidian-headless-package-lock.json")"
+  assert_equals 'unchanged recipe' "$(<"$dir/obsidian-headless.nix")"
+}
+
 test_doctor_recovers_orphaned_release_journal_without_fixed_lock() {
-  local transaction="$DOTFILES_DIR/packages/.pi-update.transaction"
+  local transaction="$DOTFILES_DIR/packages/.pi-release-update.transaction"
   local claim="$transaction.claim.old"
   local journal="$claim.journal"
   local owner_dir="$transaction.owner.old"
   mkdir -p "$owner_dir"
-  printf 'new package\n' > "$DOTFILES_DIR/packages/pi-agent.nix"
+  printf 'new package\n' > "$DOTFILES_DIR/packages/pi-agent-release.json"
   printf 'new lock\n' > "$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json"
   printf '99999999|dead\n' > "$claim"
   ln -s "$(basename "$owner_dir")" "$journal"
@@ -104,7 +139,7 @@ test_doctor_recovers_orphaned_release_journal_without_fixed_lock() {
   output="$(_check_release_transactions 2>&1)"
 
   assert_contains "$output" "Recovered interrupted Pi package update"
-  assert_equals "old package" "$(<"$DOTFILES_DIR/packages/pi-agent.nix")"
+  assert_equals "old package" "$(<"$DOTFILES_DIR/packages/pi-agent-release.json")"
   assert_equals "old lock" "$(<"$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json")"
   if [[ -e "$claim" || -e "$journal" || -e "$owner_dir" ]]; then
     echo "  FAILED: doctor should clear orphaned release journal" >> "$ERROR_FILE"

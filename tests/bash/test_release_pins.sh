@@ -36,7 +36,7 @@ test_release_writer_requires_separate_staging_output() {
   for destination in '' "$package_file"; do
     printf '{ version = "1.0.0"; }\n' > "$package_file"
     status=0
-    output="$(_write_release_package fixture "$package_file" 2.0.0 sha256-src sha256-deps "$destination" 2>&1)" || status=$?
+    output="$(_write_npm_release_manifest fixture "$package_file" 2.0.0 sha256-src sha256-deps "$destination" 2>&1)" || status=$?
     assert_equals 1 "$status"
     assert_contains "$output" 'Separate staging output required'
     assert_equals '{ version = "1.0.0"; }' "$(<"$package_file")"
@@ -1021,8 +1021,7 @@ test_npm_release_updaters_skip_transactions_when_current() {
   _acquire_release_transaction() { printf 'acquire\n' >> "$calls"; return 99; }
 
   while IFS='|' read -r package lock label updater; do
-    printf '%s\n' '{' '  version = "1.2.3";' '  hash = "sha256-current";' \
-      '  npmDepsHash = "sha256-current";' '}' > "$packages/$package"
+    printf '{"version":"1.2.3"}\n' > "$packages/$package"
     printf '{"lockfileVersion":3}\n' > "$packages/$lock"
     : > "$calls"
     exit_code=0
@@ -1032,21 +1031,15 @@ test_npm_release_updaters_skip_transactions_when_current() {
     assert_contains "$output" "$label package already at 1.2.3"
     assert_equals latest "$(<"$calls")"
   done <<'CASES'
-pi-agent.nix|pi-agent-npm-shrinkwrap.json|Pi|_update_pi_release_package
-obsidian-headless.nix|obsidian-headless-package-lock.json|Obsidian Headless|_update_obsidian_headless_package
+pi-agent-release.json|pi-agent-npm-shrinkwrap.json|Pi|_update_pi_release_package
+obsidian-headless-release.json|obsidian-headless-package-lock.json|Obsidian Headless|_update_obsidian_headless_package
 CASES
 }
 
 test_update_pi_release_package_recovers_pending_transaction_before_version_check() {
   DRY=false
-  mkdir -p "$DOTFILES_DIR/packages/.pi-update.transaction"
-  cat > "$DOTFILES_DIR/packages/pi-agent.nix" <<'EOF'
-{
-  version = "1.2.3";
-  hash = "sha256-current";
-  npmDepsHash = "sha256-current";
-}
-EOF
+  mkdir -p "$DOTFILES_DIR/packages/.pi-release-update.transaction"
+  printf '{"version":"1.2.3"}\n' > "$DOTFILES_DIR/packages/pi-agent-release.json"
   printf '{"lockfileVersion":3}\n' > "$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json"
   local calls="$TEST_TMPDIR/pi-pending-calls"
   _acquire_release_transaction() { printf 'acquire\n' >> "$calls"; rm -rf "$1"; }
@@ -1059,16 +1052,35 @@ EOF
   unset -f _acquire_release_transaction _latest_npm_package_version _release_release_transaction
 }
 
-test_update_pi_release_package_pins_latest_release() {
+test_update_pi_release_rejects_legacy_journal() {
+  DRY=false
+  mkdir -p "$DOTFILES_DIR/packages/.pi-update.transaction"
+  local output status=0
+  output="$(_update_pi_release_package 2>&1)" || status=$?
+  assert_equals 1 "$status"
+  assert_contains "$output" 'Interrupted legacy Pi update'
+}
+
+install_pi_package_helper() {
+  mkdir -p "$DOTFILES_DIR/scripts"
+  cp "$REPO_DIR/scripts/pi_package.py" "$DOTFILES_DIR/scripts/pi_package.py"
+}
+
+test_published_pi_manifest_matches_reviewed_shrinkwrap() {
+  local version
+  version="$(_npm_release_version pi "$REPO_DIR/packages/pi-agent-release.json")"
+  python3 "$REPO_DIR/scripts/pi_package.py" check-lock "$REPO_DIR/packages/pi-agent-npm-shrinkwrap.json" "$version"
+}
+
+exercise_pi_release_update() {
+  local lock_version="$1"
+  local mock_src_hash='sha256-MrC6bcFRpMo+9GOE56YoNd9aeF90+BugzxHXvipdtrw='
+  local mock_deps_hash='sha256-awmDLysqeQNOnGGejdsUN+Dw1K3xLQtTqaaDPauTVSQ='
   DRY=false
   mkdir -p "$DOTFILES_DIR/packages"
-  cat > "$DOTFILES_DIR/packages/pi-agent.nix" <<'EOF'
-{
-  version = "0.0.0";
-  hash = "sha256-old-src";
-  npmDepsHash = "sha256-old-deps";
-}
-EOF
+  install_pi_package_helper
+  printf '{"version":"0.0.0"}\n' > "$DOTFILES_DIR/packages/pi-agent-release.json"
+  printf 'unchanged recipe\n' > "$DOTFILES_DIR/packages/pi-agent.nix"
   printf '{"old":true}\n' > "$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json"
   chmod 644 "$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json"
   local prefetched_archive="$TEST_TMPDIR/pi-agent-0.80.7.tgz"
@@ -1086,56 +1098,51 @@ EOF
   }
   tar() {
     assert_contains "$*" "$prefetched_archive"
-    cat <<'EOF'
-{"packages":{"node_modules/@earendil-works/pi-agent-core":{"version":"0.80.7","resolved":"core"},"node_modules/@earendil-works/pi-ai":{"version":"0.80.7","resolved":"ai"},"node_modules/@earendil-works/pi-tui":{"version":"0.80.7","resolved":"tui"}}}
-EOF
+    jq -n --arg name '@earendil-works/pi-coding-agent' --arg version "$lock_version" '
+      {name: $name, version: $version, packages: {
+        "": {name: $name, version: $version},
+        "node_modules/@earendil-works/pi-agent-core": {version: "0.80.7", resolved: "core"},
+        "node_modules/@earendil-works/pi-ai": {version: "0.80.7", resolved: "ai"},
+        "node_modules/@earendil-works/pi-tui": {version: "0.80.7", resolved: "tui"}
+      }}'
   }
   nix() {
     case "$*" in
-      *prefetch-file*pi-coding-agent-0.80.7.tgz*) printf '{"hash":"sha256-new-src","storePath":"%s"}\n' "$prefetched_archive" ;;
-      *prefetch-npm-deps*) printf 'sha256-new-deps\n' ;;
+      *prefetch-file*pi-coding-agent-0.80.7.tgz*) printf '{"hash":"%s","storePath":"%s"}\n' "$mock_src_hash" "$prefetched_archive" ;;
+      *prefetch-npm-deps*) printf '%s\n' "$mock_deps_hash" ;;
       *) echo "unexpected nix: $*" >> "$ERROR_FILE"; return 1 ;;
     esac
   }
-  nix-instantiate() { return 0; }
-
-  _update_pi_release_package >/dev/null 2>&1
-
-  local package_text lock_text
-  package_text="$(<"$DOTFILES_DIR/packages/pi-agent.nix")"
+  local manifest="$DOTFILES_DIR/packages/pi-agent-release.json" lock_text status=0 output
+  output="$(_update_pi_release_package 2>&1)" || status=$?
+  assert_equals 'unchanged recipe' "$(<"$DOTFILES_DIR/packages/pi-agent.nix")"
   lock_text="$(<"$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json")"
-  assert_contains "$package_text" 'version = "0.80.7";'
-  assert_contains "$package_text" 'hash = "sha256-new-src";'
-  assert_contains "$package_text" 'npmDepsHash = "sha256-new-deps";'
+  if [[ "$lock_version" != 0.80.7 ]]; then
+    assert_equals 1 "$status"
+    assert_contains "$output" 'Staged Pi package lock does not match the release'
+    assert_equals '0.0.0' "$(jq -r .version "$manifest")"
+    assert_equals '{"old":true}' "$lock_text"
+    return
+  fi
+  assert_equals 0 "$status"
+  assert_equals '0.80.7' "$(jq -r .version "$manifest")"
+  assert_equals "$mock_src_hash" "$(jq -r .sourceHash "$manifest")"
+  assert_equals "$mock_deps_hash" "$(jq -r .npmDepsHash "$manifest")"
   assert_contains "$lock_text" '"integrity": "sha512-core"'
   assert_contains "$lock_text" '"integrity": "sha512-ai"'
   assert_contains "$lock_text" '"integrity": "sha512-tui"'
   assert_equals '-rw-r--r--' "$(LC_ALL=C ls -l "$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json" | awk '{print $1}')"
-
-  unset -f curl nix nix-instantiate tar
 }
+
+test_update_pi_release_package_pins_latest_release() { exercise_pi_release_update 0.80.7; }
+
+test_update_pi_release_keeps_old_pair_when_lock_version_differs() { exercise_pi_release_update 0.80.6; }
 
 test_update_obsidian_headless_package_pins_latest_release() {
   DRY=false
   mkdir -p "$DOTFILES_DIR/packages"
-  cat > "$DOTFILES_DIR/packages/obsidian-headless.nix" <<'EOF'
-{
-  buildNpmPackage,
-  fetchurl,
-}:
-
-buildNpmPackage rec {
-  pname = "obsidian-headless";
-  version = "0.0.0";
-
-  src = fetchurl {
-    url = "https://registry.npmjs.org/obsidian-headless/-/obsidian-headless-${version}.tgz";
-    hash = "sha256-old-src";
-  };
-
-  npmDepsHash = "sha256-old-deps";
-}
-EOF
+  local manifest="$DOTFILES_DIR/packages/obsidian-headless-release.json"
+  printf '{"version":"0.0.0"}\n' > "$manifest"
   printf '{"old":true}\n' > "$DOTFILES_DIR/packages/obsidian-headless-package-lock.json"
   local prefetched_archive="$TEST_TMPDIR/obsidian-headless-0.0.13.tgz"
   printf 'prefetched tarball\n' > "$prefetched_archive"
@@ -1149,12 +1156,11 @@ EOF
   }
   nix() {
     case "$*" in
-      *prefetch-file*obsidian-headless-0.0.13.tgz*) printf '{ "hash": "sha256-new-src", "storePath": "%s" }\n' "$prefetched_archive" ;;
-      *prefetch-npm-deps*) printf 'sha256-new-deps\n' ;;
+      *prefetch-file*obsidian-headless-0.0.13.tgz*) printf '{"hash":"sha256-73UpjtOjVtyypN6Yxu/hCyrGSwBVYAcRi2rHBTXnMVY=","storePath":"%s"}\n' "$prefetched_archive" ;;
+      *prefetch-npm-deps*) printf 'sha256-Pcy6hxgc9MyTe/a7bE4pMtXjG9hx4HNwZgbfIzTtVRQ=\n' ;;
       *) echo "unexpected nix: $*" >> "$ERROR_FILE"; return 1 ;;
     esac
   }
-  nix-instantiate() { return 0; }
   tar() {
     assert_contains "$*" "$prefetched_archive"
     assert_contains "$*" "package/package-lock.json"
@@ -1163,37 +1169,20 @@ EOF
 
   _update_obsidian_headless_package >/dev/null 2>&1
 
-  local package_text
-  package_text="$(<"$DOTFILES_DIR/packages/obsidian-headless.nix")"
-  assert_contains "$package_text" 'version = "0.0.13";'
-  assert_contains "$package_text" 'hash = "sha256-new-src";'
-  assert_contains "$package_text" 'npmDepsHash = "sha256-new-deps";'
+  assert_equals '0.0.13' "$(jq -r .version "$manifest")"
+  assert_equals 'sha256-73UpjtOjVtyypN6Yxu/hCyrGSwBVYAcRi2rHBTXnMVY=' "$(jq -r .sourceHash "$manifest")"
+  assert_equals 'sha256-Pcy6hxgc9MyTe/a7bE4pMtXjG9hx4HNwZgbfIzTtVRQ=' "$(jq -r .npmDepsHash "$manifest")"
   assert_equals '{"new":true}' "$(<"$DOTFILES_DIR/packages/obsidian-headless-package-lock.json")"
+  [[ ! -e "$DOTFILES_DIR/packages/obsidian-headless.nix" ]]
 
-  unset -f curl nix nix-instantiate tar
+  unset -f curl nix tar
 }
 
 test_update_obsidian_headless_package_keeps_old_files_when_deps_prefetch_fails() {
   DRY=false
   mkdir -p "$DOTFILES_DIR/packages"
-  cat > "$DOTFILES_DIR/packages/obsidian-headless.nix" <<'EOF'
-{
-  buildNpmPackage,
-  fetchurl,
-}:
-
-buildNpmPackage rec {
-  pname = "obsidian-headless";
-  version = "0.0.0";
-
-  src = fetchurl {
-    url = "https://registry.npmjs.org/obsidian-headless/-/obsidian-headless-${version}.tgz";
-    hash = "sha256-old-src";
-  };
-
-  npmDepsHash = "sha256-old-deps";
-}
-EOF
+  local manifest="$DOTFILES_DIR/packages/obsidian-headless-release.json"
+  printf '{"version":"0.0.0"}\n' > "$manifest"
   printf '{"old":true}\n' > "$DOTFILES_DIR/packages/obsidian-headless-package-lock.json"
   local prefetched_archive="$TEST_TMPDIR/obsidian-headless-failure-0.0.13.tgz"
   printf 'prefetched tarball\n' > "$prefetched_archive"
@@ -1217,24 +1206,39 @@ EOF
     printf '{"new":true}\n'
   }
 
-  local output exit_code package_text
-  exit_code=0
+  local output exit_code=0
   output=$(_update_obsidian_headless_package 2>&1) || exit_code=$?
-  package_text="$(<"$DOTFILES_DIR/packages/obsidian-headless.nix")"
 
   assert_equals "1" "$exit_code"
   assert_contains "$output" "Failed to prefetch Obsidian Headless npm deps"
-  assert_contains "$package_text" 'version = "0.0.0";'
-  assert_contains "$package_text" 'hash = "sha256-old-src";'
-  assert_contains "$package_text" 'npmDepsHash = "sha256-old-deps";'
+  assert_equals '{"version":"0.0.0"}' "$(<"$manifest")"
   assert_equals '{"old":true}' "$(<"$DOTFILES_DIR/packages/obsidian-headless-package-lock.json")"
 
   unset -f curl nix tar
 }
 
+test_pi_lock_comparison_ignores_only_integrity_and_object_key_order() {
+  local helper="$REPO_DIR/scripts/pi_package.py"
+  local reviewed="$TEST_TMPDIR/reviewed.json" embedded="$TEST_TMPDIR/embedded.json"
+  printf '%s\n' '{"packages":[{"integrity":"old","version":1},true,{"name":"a"}]}' > "$reviewed"
+  printf '%s\n' '{"integrity":"unused","packages":[{"version":1.0,"integrity":"new"},true,{"name":"a"}]}' > "$embedded"
+  assert_exit_code 0 python3 "$helper" compare-locks "$embedded" "$reviewed"
+  local candidate
+  for candidate in \
+    '{"packages":[{"version":1},1,{"name":"a"}]}' \
+    '{"packages":[true,{"version":1},{"name":"a"}]}' \
+    '{"packages":[{"version":2},true,{"name":"a"}]}' \
+    '{"packages":[{"version":1},true,{"name":"b"}]}' \
+    '{"packages":'; do
+    printf '%s\n' "$candidate" > "$embedded"
+    assert_exit_code 1 python3 "$helper" compare-locks "$embedded" "$reviewed"
+  done
+}
+
 test_pi_generates_lock_when_archive_omits_shrinkwrap() {
   local fixture="$TEST_TMPDIR/pi-fixture" archive="$TEST_TMPDIR/pi.tgz"
   local lock="$TEST_TMPDIR/pi-lock.json"
+  install_pi_package_helper
   mkdir -p "$fixture/package"
   printf '%s\n' '{"name":"@earendil-works/pi-coding-agent","version":"1.0.1","dependencies":{},"devDependencies":{"unused":"1.0.0"}}' > "$fixture/package/package.json"
   tar -czf "$archive" -C "$fixture" package
@@ -1256,6 +1260,7 @@ test_pi_generates_lock_when_archive_omits_shrinkwrap() {
 test_pi_lock_generation_failure_is_reported() {
   local fixture="$TEST_TMPDIR/pi-fixture" archive="$TEST_TMPDIR/pi.tgz"
   local output status=0
+  install_pi_package_helper
   mkdir -p "$fixture/package"
   printf '%s\n' '{"name":"@earendil-works/pi-coding-agent","version":"1.0.1"}' > "$fixture/package/package.json"
   tar -czf "$archive" -C "$fixture" package

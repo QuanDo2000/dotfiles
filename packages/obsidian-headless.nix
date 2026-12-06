@@ -4,16 +4,17 @@
   fetchurl,
 }:
 
-buildNpmPackage rec {
+let
+  release = builtins.fromJSON (builtins.readFile ./obsidian-headless-release.json);
+in
+buildNpmPackage {
   pname = "obsidian-headless";
-  version = "0.0.14";
+  inherit (release) version npmDepsHash;
 
   src = fetchurl {
-    url = "https://registry.npmjs.org/obsidian-headless/-/obsidian-headless-${version}.tgz";
-    hash = "sha256-73UpjtOjVtyypN6Yxu/hCyrGSwBVYAcRi2rHBTXnMVY=";
+    url = "https://registry.npmjs.org/obsidian-headless/-/obsidian-headless-${release.version}.tgz";
+    hash = release.sourceHash;
   };
-
-  npmDepsHash = "sha256-Pcy6hxgc9MyTe/a7bE4pMtXjG9hx4HNwZgbfIzTtVRQ=";
 
   dontNpmBuild = true;
 

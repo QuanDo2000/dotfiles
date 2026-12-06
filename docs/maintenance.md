@@ -24,6 +24,25 @@ Full updates install missing native prerequisites for the detected platform
 before activating its configured profile; installed-state detection does not
 select dependencies.
 
+Nix and Windows read Pi's version and hashes from the same
+[release manifest](../packages/pi-agent-release.json). The pin updater stages it
+with the [reviewed shrinkwrap](../packages/pi-agent-npm-shrinkwrap.json) and
+rejects a lock for a different version. Obsidian Headless also uses a
+[release manifest](../packages/obsidian-headless-release.json) and a reviewed
+lockfile. If `doctor` reports an interrupted legacy Pi or Obsidian Headless
+update, recover it with the pre-manifest dotfiles revision before retrying;
+legacy journals contain a Nix recipe, not a JSON manifest.
+
+The [Pi extension manifest](../packages/pi-extensions-release.json) also pins
+Nix's npm dependency hash and the Node version used by Windows CI. Setup
+renders managed extension paths from its release ID; pin refreshes no longer
+rewrite the shared settings template. The Windows
+[FiraCode manifest](../packages/firacode-nerd-font-release.json) holds the font
+version, archive URL, and checksum; Unix still uses Nixpkgs for the font.
+Linux [WebCord](../packages/webcord-release.json) and
+[Anki Zoom](../packages/anki-zoom-release.json) have their own release manifests.
+Windows Anki still manages its own add-on updates.
+
 ## Update logs and timeouts
 
 Unix `dotfile update` and `dotfile update ai` print a private transcript path under

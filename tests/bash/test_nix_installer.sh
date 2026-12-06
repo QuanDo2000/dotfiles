@@ -4,6 +4,10 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers.sh"
 setup() {
   init_test_env
   source_scripts utils.sh packages.sh releases.sh
+  pins_file="$DOTFILES_DIR/packages/nix-installer-pins.txt"
+  mkdir -p "${pins_file%/*}"
+  cp "$REPO_DIR/packages/nix-installer-pins.txt" "$pins_file"
+  _read_nix_installer_pins "$pins_file"
 }
 teardown() {
   cleanup_test_env
@@ -21,7 +25,7 @@ test_install_nix_verifies_archive_before_extraction_and_execution() {
   mock_uname_m x86_64
   make_installer_archive
   fixture_hash="$(_file_sha256 "$TEST_TMPDIR/fixture.tar.xz")"
-  NIX_INSTALLER_X86_64_LINUX_SHA256="$fixture_hash"
+  _write_nix_installer_pins "$NIX_BOOTSTRAP_VERSION" "$fixture_hash" "$NIX_INSTALLER_AARCH64_DARWIN_SHA256"
   curl() {
     assert_contains "$*" "--proto =https --proto-redir =https --tlsv1.2"
     assert_contains "$*" "https://releases.nixos.org/nix/nix-$NIX_BOOTSTRAP_VERSION/nix-$NIX_BOOTSTRAP_VERSION-x86_64-linux.tar.xz"
@@ -81,7 +85,7 @@ test_install_nix_dry_run_and_unsupported_platform_never_download() {
   ( _install_nix ) >/dev/null 2>&1 || status=$?
   assert_equals 1 "$status"
   mock_uname_m x86_64
-  NIX_INSTALLER_X86_64_LINUX_SHA256=invalid
+  printf 'version=2.35.3\nx86_64-linux=invalid\naarch64-darwin=%s\n' "$NIX_INSTALLER_AARCH64_DARWIN_SHA256" > "$pins_file"
   status=0
   ( _install_nix ) >/dev/null 2>&1 || status=$?
   assert_equals 1 "$status"
@@ -89,10 +93,8 @@ test_install_nix_dry_run_and_unsupported_platform_never_download() {
 }
 
 test_update_nix_installer_pins_keeps_existing_pins_when_download_fails() {
-  local target_dir="$DOTFILES_DIR/scripts" packages_file="$DOTFILES_DIR/scripts/packages.sh" before status=0
-  mkdir -p "$target_dir"
-  cp "$REPO_DIR/scripts/packages.sh" "$packages_file"
-  before="$(<"$packages_file")"
+  local before status=0
+  before="$(<"$pins_file")"
   curl() {
     [[ "$*" == *x86_64-linux* ]] || return 1
     printf 'linux' > "${!#}"
@@ -101,13 +103,14 @@ test_update_nix_installer_pins_keeps_existing_pins_when_download_fails() {
   ( _update_nix_installer_pins ) >/dev/null 2>&1 || status=$?
 
   assert_equals "1" "$status"
-  assert_equals "$before" "$(<"$packages_file")"
+  assert_equals "$before" "$(<"$pins_file")"
 }
 
 test_update_nix_installer_pins_cleans_downloads_when_write_fails() {
   local refresh_dir="$TEST_TMPDIR/refresh" status=0
   curl() { printf 'artifact' > "${!#}"; }
   _file_sha256() { printf '%064d\n' 1; }
+  _write_nix_installer_pins() { return 1; }
   mktemp() {
     if [[ "${1:-}" == "-d" ]]; then
       mkdir -p "$refresh_dir"
@@ -144,11 +147,9 @@ test_update_nix_installer_pins_skips_unchanged_write() {
 }
 
 test_update_nix_installer_pins_replaces_both_hashes_atomically() {
-  local target_dir="$DOTFILES_DIR/scripts" packages_file="$DOTFILES_DIR/scripts/packages.sh" permissions
-  mkdir -p "$target_dir"
-  cp "$REPO_DIR/scripts/packages.sh" "$packages_file"
-  chmod 0644 "$packages_file"
-  permissions="$(ls -ld "$packages_file" | awk '{print $1}')"
+  local permissions
+  chmod 0644 "$pins_file"
+  permissions="$(ls -ld "$pins_file" | awk '{print $1}')"
   curl() {
     local output="${!#}"
     case "$*" in
@@ -166,7 +167,20 @@ test_update_nix_installer_pins_replaces_both_hashes_atomically() {
 
   _update_nix_installer_pins >/dev/null
 
-  assert_contains "$(<"$packages_file")" 'NIX_INSTALLER_X86_64_LINUX_SHA256="0000000000000000000000000000000000000000000000000000000000000001"'
-  assert_contains "$(<"$packages_file")" 'NIX_INSTALLER_AARCH64_DARWIN_SHA256="0000000000000000000000000000000000000000000000000000000000000002"'
-  assert_equals "$permissions" "$(ls -ld "$packages_file" | awk '{print $1}')"
+  assert_equals "$(printf 'version=%s\nx86_64-linux=%064d\naarch64-darwin=%064d\n' "$NIX_BOOTSTRAP_VERSION" 1 2)" "$(<"$pins_file")"
+  assert_equals "$permissions" "$(ls -ld "$pins_file" | awk '{print $1}')"
+}
+
+test_nix_installer_pins_reject_extra_rows_without_executing_input() {
+  local marker="$TEST_TMPDIR/executed"
+  printf 'touch %q\n' "$marker" >> "$pins_file"
+  assert_exit_code 1 _read_nix_installer_pins "$pins_file"
+  [[ ! -e "$marker" ]] || assert_equals 'not executed' executed
+}
+
+test_nix_installer_pin_writer_rejects_a_changed_archive_version() {
+  local before
+  before="$(<"$pins_file")"
+  assert_exit_code 1 _write_nix_installer_pins 0.0.0 "$NIX_INSTALLER_X86_64_LINUX_SHA256" "$NIX_INSTALLER_AARCH64_DARWIN_SHA256"
+  assert_equals "$before" "$(<"$pins_file")"
 }

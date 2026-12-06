@@ -39,9 +39,8 @@ function test_neovim_plugin_sync_verifies_installed_directories {
 
     Assert-Equals '1' $script:SeenNvimSync
     Assert-Equals 'previous' $env:DOTFILE_NVIM_SYNC
-    Assert-Contains $script:NvimCalls[2] 'plugins(false)'
-    Assert-Contains $script:NvimCalls[2] 'sync.tools()'
-    Assert-Contains $script:NvimCalls[2] 'sync.parsers()'
+    Assert-Contains $script:NvimCalls[1] 'report_current()'
+    Assert-Contains $script:NvimCalls[2] 'restore_runtime(false)'
     Assert-False ($installedOutput -like '*Neovim plugin sync did not install*') 'installed directories should satisfy plugin sync verification'
     Remove-Item Env:DOTFILE_NVIM_SYNC
 }
@@ -74,8 +73,8 @@ function test_neovim_plugin_sync_skips_full_restore_when_runtime_is_current {
     Assert-Contains $script:NvimCalls[0] 'stdpath'
     Assert-Equals '0' $script:ProbeSync
     Assert-Equals '1' $env:DOTFILE_NVIM_SYNC
-    Assert-Contains $script:NvimCalls[1] 'runtime_complete()'
-    Assert-False ($script:NvimCalls[1].Contains("plugins(false)")) 'current runtime must skip full plugin restore'
+    Assert-Contains $script:NvimCalls[1] 'report_current()'
+    Assert-False ($script:NvimCalls[1].Contains("restore_runtime(")) 'current runtime must skip full plugin restore'
     Remove-Item Env:DOTFILE_NVIM_SYNC
 }
 

@@ -59,9 +59,10 @@ function test_windows_terminal_defaults_to_managed_powershell_profile {
 }
 
 function test_windows_firacode_release_is_reviewed_and_immutable {
-    Assert-True ($script:FiraCodeNerdFontVersion -match '^\d+\.\d+\.\d+$') 'font version should be exact semver'
-    Assert-Equals "https://github.com/ryanoasis/nerd-fonts/releases/download/v$script:FiraCodeNerdFontVersion/FiraCode.zip" $script:FiraCodeNerdFontUrl
-    Assert-True ($script:FiraCodeNerdFontSha256 -match '^[0-9a-f]{64}$') 'font archive should have a SHA-256 pin'
+    $pins = Get-FiraCodeNerdFontRelease
+    Assert-True ($pins.version -match '^\d+\.\d+\.\d+$') 'font version should be exact semver'
+    Assert-Equals "https://github.com/ryanoasis/nerd-fonts/releases/download/v$($pins.version)/FiraCode.zip" $pins.url
+    Assert-True ($pins.sha256 -match '^[0-9a-f]{64}$') 'font archive should have a SHA-256 pin'
 
     $terminal = Get-Content -Raw -LiteralPath (Join-Path $script:RepoDir 'config/windows/Terminal/settings.json') | ConvertFrom-Json
     Assert-Equals 'FiraCode Nerd Font' $terminal.profiles.defaults.font.face

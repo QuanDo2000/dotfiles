@@ -219,17 +219,20 @@ _check_release_transaction() {
   fi
 }
 
+_check_npm_release_transaction() {
+  local label="$1" journal="$DOTFILES_DIR/packages/.$2" manifest="$3" lock="$4"
+  if _release_transaction_pending "${journal}-update.transaction"; then
+    fail_soft "Interrupted legacy $label update: recover it with the previous dotfile version before updating the release manifest"
+    errors=$((errors + 1))
+  else
+    _check_release_transaction "$label package" "${journal}-release-update.transaction" \
+      "$DOTFILES_DIR/packages/$manifest" "$DOTFILES_DIR/packages/$lock"
+  fi
+}
+
 _check_release_transactions() {
-  _check_release_transaction \
-    "Pi package" \
-    "$DOTFILES_DIR/packages/.pi-update.transaction" \
-    "$DOTFILES_DIR/packages/pi-agent.nix" \
-    "$DOTFILES_DIR/packages/pi-agent-npm-shrinkwrap.json"
-  _check_release_transaction \
-    "Obsidian Headless package" \
-    "$DOTFILES_DIR/packages/.obsidian-update.transaction" \
-    "$DOTFILES_DIR/packages/obsidian-headless.nix" \
-    "$DOTFILES_DIR/packages/obsidian-headless-package-lock.json"
+  _check_npm_release_transaction Pi pi pi-agent-release.json pi-agent-npm-shrinkwrap.json
+  _check_npm_release_transaction "Obsidian Headless" obsidian obsidian-headless-release.json obsidian-headless-package-lock.json
 }
 
 _check_nix_config() {

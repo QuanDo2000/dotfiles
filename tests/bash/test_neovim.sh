@@ -78,9 +78,9 @@ test_sync_neovim_skips_full_restore_when_runtime_is_current() {
 
   assert_equals "1" "$(wc -l < "$calls" | tr -d ' ')"
   assert_contains "$(<"$calls")" "0:"
-  assert_contains "$(<"$calls")" "runtime_complete()"
+  assert_contains "$(<"$calls")" "report_current()"
   assert_equals "1" "$DOTFILE_NVIM_SYNC"
-  assert_not_contains "$(<"$calls")" "plugins(true)"
+  assert_not_contains "$(<"$calls")" "restore_runtime("
   unset -f nvim
 }
 
@@ -95,9 +95,8 @@ test_sync_neovim_restores_all_plugins_cleans_and_verifies_tools() {
 
   _sync_neovim
 
-  assert_contains "$(<"$calls")" "sync.plugins(true)"
-  assert_contains "$(<"$calls")" "sync.tools()"
-  assert_contains "$(<"$calls")" "sync.parsers()"
+  assert_contains "$(<"$calls")" "report_current()"
+  assert_contains "$(<"$calls")" "restore_runtime(true)"
   unset -f nvim nix
 }
 

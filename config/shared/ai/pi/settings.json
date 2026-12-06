@@ -18,7 +18,7 @@
   "followUpMode": "all",
   "hideThinkingBlock": true,
   "packages": [
-    "./locked-extensions/releases/782184c935072ead9c20b136772db0a7cf5d1571d6da144ea2f483a69e2bd296/node_modules/pi-web-access"
+    "./locked-extensions/releases/@PI_EXTENSIONS_RELEASE@/node_modules/pi-web-access"
   ],
   "steeringMode": "all",
   "terminal": {
@@ -27,6 +27,6 @@
   },
   "theme": "dark",
   "extensionChangelogVersions": {
-    "{\"source\":\"./locked-extensions/releases/782184c935072ead9c20b136772db0a7cf5d1571d6da144ea2f483a69e2bd296/node_modules/pi-web-access\",\"scope\":\"user\"}": "0.48.0"
+    "{\"source\":\"./locked-extensions/releases/@PI_EXTENSIONS_RELEASE@/node_modules/pi-web-access\",\"scope\":\"user\"}": "0.48.0"
   }
 }

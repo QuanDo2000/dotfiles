@@ -29,7 +29,12 @@ test_pi_extension_settings_use_locked_local_release() {
 
   local release_id settings package
   release_id="$(jq -r .releaseId "$release_file")"
-  settings="$REPO_DIR/config/shared/ai/pi/settings.json"
+  settings="$TEST_TMPDIR/settings.json"
+  local seed="$REPO_DIR/config/shared/ai/pi/settings.json"
+  python3 "$REPO_DIR/scripts/seed_merge/pi.py" "$settings" "$seed" - "$TEST_TMPDIR/base.json" \
+    --extension-release "$release_file"
+  assert_contains "$(<"$seed")" '@PI_EXTENSIONS_RELEASE@'
+  assert_not_contains "$(<"$settings")" '@PI_EXTENSIONS_RELEASE@'
   package="$extension_dir/package.json"
 
   assert_equals "$release_id" "$(_lock_sha256)"

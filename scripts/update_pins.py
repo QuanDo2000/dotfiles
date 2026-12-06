@@ -211,28 +211,6 @@ def atomic_json(path: Path, value: object) -> None:
     atomic_text(path, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
 
 
-def replace_once(path: Path, old: str, new: str) -> None:
-    text = path.read_text(encoding="utf-8")
-    if text.count(old) != 1:
-        die(f"expected one occurrence in {path}: {old}")
-    atomic_text(path, text.replace(old, new))
-
-
-def replace_all(path: Path, old: str, new: str) -> None:
-    text = path.read_text(encoding="utf-8")
-    if old not in text:
-        die(f"missing value in {path}: {old}")
-    atomic_text(path, text.replace(old, new))
-
-
-def replace_pattern(path: Path, pattern: str, replacement: str) -> None:
-    text = path.read_text(encoding="utf-8")
-    updated, count = re.subn(pattern, replacement, text, count=1, flags=re.MULTILINE)
-    if count != 1:
-        die(f"pattern did not match once in {path}: {pattern}")
-    atomic_text(path, updated)
-
-
 def github_release(repository: str) -> dict:
     release = fetch_json(f"https://api.github.com/repos/{repository}/releases/latest")
     tag = release.get("tag_name", "")
@@ -287,6 +265,11 @@ def update_pi_extensions(repo: Path) -> None:
     package_path = repo / "config/shared/ai/pi/extensions/package.json"
     lock_path = package_path.with_name("package-lock.json")
     release_path = repo / "packages/pi-extensions-release.json"
+    old = json.loads(release_path.read_text(encoding="utf-8"))
+    sri_pattern = r"sha256-[A-Za-z0-9+/]{43}="
+    npm_deps_hash = old.get("npmDepsHash")
+    if not isinstance(npm_deps_hash, str) or not re.fullmatch(sri_pattern, npm_deps_hash):
+        die("invalid Pi extension npmDepsHash pin")
     package = json.loads(package_path.read_text(encoding="utf-8"))
     latest_dependencies = {name: npm_latest(name) for name in package["dependencies"]}
     if package["dependencies"] != latest_dependencies:
@@ -320,7 +303,6 @@ def update_pi_extensions(repo: Path) -> None:
 
     release_id = sha256(lock_path)
 
-    old = json.loads(release_path.read_text(encoding="utf-8"))
     old_node = old.get("node", {})
     node_version = locked_node_version(repo)
     if old_node.get("version") == node_version and str(old_node.get("abi", "")).isdigit():
@@ -330,25 +312,20 @@ def update_pi_extensions(repo: Path) -> None:
         if resolved_version != node_version:
             die("locked Node version changed during resolution")
         node_version = resolved_version
+    if old["releaseId"] != release_id:
+        prefetch = prefetch_pi(lock_path, repo, timeout)
+        matches = re.findall(sri_pattern + r"(?![A-Za-z0-9+/=])", prefetch)
+        if not matches:
+            die("prefetch-npm-deps returned no hash")
+        npm_deps_hash = matches[-1]
     updated = {
         "releaseId": release_id,
+        "npmDepsHash": npm_deps_hash,
         "node": {"version": node_version, "abi": abi},
     }
     if old == updated:
         print(f"Pi extensions already current (Node {node_version}, ABI {abi})")
         return
-    if old["releaseId"] != release_id:
-        prefetch = prefetch_pi(lock_path, repo, timeout)
-        matches = re.findall(r"sha256-[A-Za-z0-9+/=]+", prefetch)
-        if not matches:
-            die("prefetch-npm-deps returned no hash")
-        package_nix = repo / "packages/pi-extensions.nix"
-        replace_pattern(package_nix, r'npmDepsHash = "sha256-[^"]+";', f'npmDepsHash = "{matches[-1]}";')
-        settings = repo / "config/shared/ai/pi/settings.json"
-        replace_all(settings, old["releaseId"], release_id)
-    if old["node"]["version"] != node_version:
-        workflow = repo / ".github/workflows/test.yml"
-        replace_once(workflow, f'node-version: {old["node"]["version"]}', f"node-version: {node_version}")
     atomic_json(release_path, updated)
     print(f"updated Pi extensions to {release_id[:12]} (Node {node_version}, ABI {abi})")
 
@@ -402,12 +379,10 @@ def update_rex(repo: Path) -> None:
 
 
 def update_webcord(repo: Path) -> None:
-    package = repo / "packages/webcord-release.nix"
-    text = package.read_text(encoding="utf-8")
-    current_match = re.search(r'version = "([0-9]+\.[0-9]+\.[0-9]+)";', text)
-    if not current_match:
-        die("failed to parse WebCord version")
-    current = current_match.group(1)
+    manifest = repo / "packages/webcord-release.json"
+    current = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", current):
+        die("invalid WebCord version pin")
     release = github_release("SpacingBat3/WebCord")
     version = release["tag_name"].removeprefix("v")
     if current == version:
@@ -421,14 +396,16 @@ def update_webcord(repo: Path) -> None:
         if digest and digest != f"sha256:{sha256(path)}":
             die("WebCord GitHub digest mismatch")
         sri = nix_hash(path)
-    replace_once(package, f'version = "{current}";', f'version = "{version}";')
-    replace_pattern(package, r'hash = "sha256-[^"]+";', f'hash = "{sri}";')
+    atomic_json(manifest, {"version": version, "sourceHash": sri})
     print(f"updated WebCord to {version}")
 
 
 def update_anki_zoom(repo: Path) -> None:
-    url = "https://ankiweb.net/shared/download/1923741581?v=2.1&p=2509004"
-    home = repo / "config/home.nix"
+    manifest = repo / "packages/anki-zoom-release.json"
+    pins = json.loads(manifest.read_text(encoding="utf-8"))
+    url = pins["url"]
+    if not re.fullmatch(r"https://ankiweb\.net/shared/download/1923741581\?v=2\.1&p=[0-9]+", url):
+        die("invalid Anki Zoom download URL")
     with tempfile.TemporaryDirectory(prefix="dotfiles-anki-") as temporary:
         archive = Path(temporary) / "anki-zoom24.zip"
         download_twice(url, archive)
@@ -439,45 +416,43 @@ def update_anki_zoom(repo: Path) -> None:
         version = f"{newest[0]:04d}-{newest[1]:02d}-{newest[2]:02d}"
         base32 = run("nix-prefetch-url", "--unpack", "--name", "anki-zoom24.zip", archive.as_uri())
         sri = run("nix", "hash", "to-sri", "--type", "sha256", base32)
-    text = home.read_text(encoding="utf-8")
-    current_version = re.search(r'pname = "zoom24";\n\s+version = "([^"]+)";', text)
-    current_hash = re.search(r'pname = "zoom24";.*?hash = "([^"]+)";', text, re.DOTALL)
-    if not current_version or not current_hash:
-        die("failed to parse Anki Zoom pin")
-    if current_version.group(1) == version and current_hash.group(1) == sri:
+    if pins["version"] == version and pins["sourceHash"] == sri:
         print(f"Anki Zoom {version} already current")
         return
-    replace_once(home, f'version = "{current_version.group(1)}";', f'version = "{version}";')
-    replace_once(home, f'hash = "{current_hash.group(1)}";', f'hash = "{sri}";')
+    atomic_json(manifest, {"version": version, "url": url, "sourceHash": sri})
     print(f"updated Anki Zoom to {version}")
 
 
+def firacode_url(version: str) -> str:
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        die("invalid FiraCode Nerd Font version")
+    return f"https://github.com/ryanoasis/nerd-fonts/releases/download/v{version}/FiraCode.zip"
+
+
 def update_firacode(repo: Path) -> None:
-    script = repo / "dotfile.ps1"
-    text = script.read_text(encoding="utf-8")
-    version_match = re.search(r"\$script:FiraCodeNerdFontVersion = '([^']+)'", text)
-    url_match = re.search(r"\$script:FiraCodeNerdFontUrl = '([^']+)'", text)
-    hash_match = re.search(r"\$script:FiraCodeNerdFontSha256 = '([0-9a-f]{64})'", text)
-    if not version_match or not url_match or not hash_match:
-        die("failed to parse FiraCode Nerd Font pins")
+    pins_path = repo / "packages/firacode-nerd-font-release.json"
+    pins = json.loads(pins_path.read_text(encoding="utf-8"))
+    current = pins["version"]
+    if pins["url"] != firacode_url(current) or not re.fullmatch(r"[0-9a-f]{64}", pins["sha256"]):
+        die("invalid FiraCode Nerd Font pins")
     release = github_release("ryanoasis/nerd-fonts")
     version = release["tag_name"].removeprefix("v")
-    if version_match.group(1) == version:
+    if current == version:
         print(f"FiraCode Nerd Font {version} already current")
         return
     name = "FiraCode.zip"
-    url = github_asset(release, name)["browser_download_url"]
+    asset = github_asset(release, name)
+    url = firacode_url(version)
+    if asset["browser_download_url"] != url:
+        die("unexpected FiraCode download URL")
     with tempfile.TemporaryDirectory(prefix="dotfiles-firacode-") as temporary:
         path = Path(temporary) / name
         download_twice(url, path)
-        digest = github_asset(release, name).get("digest")
-        if digest and digest != f"sha256:{sha256(path)}":
-            die("FiraCode GitHub digest mismatch")
         archive_hash = sha256(path)
-    text = text.replace(version_match.group(0), f"$script:FiraCodeNerdFontVersion = '{version}'", 1)
-    text = text.replace(url_match.group(0), f"$script:FiraCodeNerdFontUrl = '{url}'", 1)
-    text = text.replace(hash_match.group(0), f"$script:FiraCodeNerdFontSha256 = '{archive_hash}'", 1)
-    atomic_text(script, text)
+        digest = asset.get("digest")
+        if digest and digest != f"sha256:{archive_hash}":
+            die("FiraCode GitHub digest mismatch")
+    atomic_json(pins_path, {"version": version, "url": url, "sha256": archive_hash})
     print(f"updated FiraCode Nerd Font to {version}")
 
 

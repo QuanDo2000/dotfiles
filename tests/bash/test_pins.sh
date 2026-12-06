@@ -363,5 +363,107 @@ update_pins.update_pi_extensions(repo)
 updated = json.loads(release_path.read_text())
 assert version_checks == [repo, repo]
 assert "betterSqlite3" not in updated
+
+update_pins.locked_node_version = lambda _: "27.0.0"
+update_pins.locked_node = lambda _: ("27.0.0", "148")
+update_pins.prefetch_pi = lambda *args: (_ for _ in ()).throw(AssertionError("unchanged lock should keep its existing dependency hash"))
+update_pins.update_pi_extensions(repo)
+node_only = json.loads(release_path.read_text())
+assert node_only["node"] == {"version": "27.0.0", "abi": "148"}
+assert node_only["npmDepsHash"] == updated["npmDepsHash"]
+assert node_only["releaseId"] == updated["releaseId"]
+assert not (repo / ".github").exists()
+PY
+}
+
+test_linux_release_updaters_only_write_manifests() {
+  PYTHONPATH="$REPO_DIR/scripts" TEST_REPO_DIR="$REPO_DIR" TEST_TMPDIR="$TEST_TMPDIR" python3 - <<'PY' 2>>"$ERROR_FILE"
+import json
+import os
+from pathlib import Path
+import shutil
+import zipfile
+import update_pins
+
+repo = Path(os.environ["TEST_TMPDIR"]) / "linux-pins"
+(repo / "packages").mkdir(parents=True)
+webcord = repo / "packages/webcord-release.json"
+anki = repo / "packages/anki-zoom-release.json"
+for path in (webcord, anki):
+    shutil.copy2(Path(os.environ["TEST_REPO_DIR"]) / "packages" / path.name, path)
+source_hash = "sha256-" + "A" * 43 + "="
+asset_url = "https://github.com/SpacingBat3/WebCord/releases/download/v9.9.9/WebCord-9.9.9-x64.AppImage"
+update_pins.github_release = lambda _: {"tag_name": "v9.9.9", "assets": [{
+    "name": "WebCord-9.9.9-x64.AppImage", "browser_download_url": asset_url,
+}]}
+def mock_appimage(url, path):
+    assert url == asset_url
+    path.write_bytes(b"test AppImage")
+update_pins.download_twice = mock_appimage
+update_pins.nix_hash = lambda _: source_hash
+update_pins.update_webcord(repo)
+assert json.loads(webcord.read_bytes()) == {"version": "9.9.9", "sourceHash": source_hash}
+
+anki_url = json.loads(anki.read_bytes())["url"]
+def mock_archive(url, path):
+    assert url == anki_url
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("__init__.py", (2026, 10, 11, 0, 0, 0)), b"")
+update_pins.download_twice = mock_archive
+def fake_nix(*args):
+    if args[0] == "nix-prefetch-url":
+        assert args[1:4] == ("--unpack", "--name", "anki-zoom24.zip")
+        return "test-hash"
+    assert args == ("nix", "hash", "to-sri", "--type", "sha256", "test-hash")
+    return source_hash
+update_pins.run = fake_nix
+update_pins.update_anki_zoom(repo)
+assert json.loads(anki.read_bytes()) == {"version": "2026-10-11", "url": anki_url, "sourceHash": source_hash}
+assert set((repo / "packages").iterdir()) == {webcord, anki}
+assert not (repo / "config").exists()
+PY
+}
+
+test_firacode_updater_only_changes_verified_manifest() {
+  PYTHONPATH="$REPO_DIR/scripts" TEST_REPO_DIR="$REPO_DIR" TEST_TMPDIR="$TEST_TMPDIR" python3 - <<'PY' 2>>"$ERROR_FILE"
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import update_pins
+
+repo = Path(os.environ["TEST_TMPDIR"]) / "font-update"
+(repo / "packages").mkdir(parents=True)
+relative = "packages/firacode-nerd-font-release.json"
+pins = repo / relative
+shutil.copy2(Path(os.environ["TEST_REPO_DIR"]) / relative, pins)
+original = pins.read_bytes()
+version = "9.9.9"
+url = update_pins.firacode_url(version)
+archive = b"mock FiraCode archive"
+digest = hashlib.sha256(archive).hexdigest()
+asset = {"name": "FiraCode.zip", "browser_download_url": url, "digest": "sha256:" + "0" * 64}
+release = {"tag_name": "v" + version, "assets": [asset]}
+update_pins.github_release = lambda name: release
+calls = []
+def download(requested, output):
+    calls.append(requested)
+    output.write_bytes(archive)
+update_pins.download_twice = download
+try:
+    update_pins.update_firacode(repo)
+except RuntimeError as error:
+    assert "digest mismatch" in str(error)
+else:
+    raise AssertionError("digest mismatch must fail")
+assert pins.read_bytes() == original
+
+asset["digest"] = "sha256:" + digest
+update_pins.update_firacode(repo)
+assert json.loads(pins.read_bytes()) == {"version": version, "url": url, "sha256": digest}
+update_pins.update_firacode(repo)
+assert calls == [url, url], "a current manifest must not redownload the archive"
+assert not (repo / "dotfile.ps1").exists()
 PY
 }

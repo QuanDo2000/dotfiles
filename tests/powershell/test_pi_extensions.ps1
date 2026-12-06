@@ -50,7 +50,7 @@ function test_pi_extension_sources_are_local_and_match_locked_release {
     Assert-False ($package.PSObject.Properties.Name -contains 'overrides')
     foreach ($entry in $settings.packages) {
         $source = if ($entry -is [string]) { $entry } else { $entry.source }
-        Assert-True $source.StartsWith("./locked-extensions/releases/$($pins.releaseId)/node_modules/") 'Pi extension should use locked local release'
+        Assert-True $source.StartsWith('./locked-extensions/releases/@PI_EXTENSIONS_RELEASE@/node_modules/') 'shared template should use the release placeholder'
     }
 }
 

@@ -71,12 +71,15 @@ separate standalone server package via Superlogical’s WinGet source. See the
 
 ## Anki add-ons
 
-Anki installs and updates add-on code. Dotfiles
-requires AnkiConnect (`2055492159`), Pass/Fail 2 (`876946123`), and Zoom 24
-(`1923741581`). On a new setup, use **Tools > Add-ons > Get Add-ons** in Anki
-with the reported IDs, then close Anki and rerun dotfile. Dotfiles does not
-install or replace add-on code. It removes its old update lock once on existing
-managed installs; use Anki's **Check for Updates** to get newer versions.
+With Anki closed, setup, `packages`, and full `update` install missing
+AnkiConnect (`2055492159`), Pass/Fail 2 (`876946123`), and Zoom 24 (`1923741581`)
+from SHA-256-pinned AnkiWeb archives. Dotfiles does not replace existing
+add-on code or overwrite incomplete add-on directories. Anki still handles
+updates through **Tools > Add-ons > Check for Updates**.
+
+If a pinned archive is unavailable or fails verification, use **Tools > Add-ons
+> Get Add-ons** in Anki with the reported ID, then close Anki and rerun dotfiles.
+Dotfiles removes its old update lock once on existing managed installs.
 
 Dotfiles enables the required add-ons and syncs the selected settings in
 `config/windows/anki-addons.json` under `%APPDATA%\Anki2\addons21`.

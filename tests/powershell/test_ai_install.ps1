@@ -9,6 +9,12 @@ function TestSetup {
     $windowsTarExpander = Get-Command Expand-WindowsTarArchive -ErrorAction SilentlyContinue
     $script:OriginalExpandWindowsTarArchive = if ($windowsTarExpander) { $windowsTarExpander.ScriptBlock } else { $null }
     Set-CommandMock 'RepairPiCompactionSteering' {}
+    # Exercise the shared helper with the Python on the test host, not WinGet's pinned minor.
+    Set-CommandMock 'py' {
+        $pythonArgs = $args[1..($args.Count - 1)]
+        if ($env:OS -eq 'Windows_NT') { & py.exe -3 @pythonArgs }
+        else { & python3 @pythonArgs }
+    }
 }
 
 function TestTeardown {
@@ -120,7 +126,7 @@ function Write-TestPatchedPiSession($Path) {
 }
 
 function Assert-PiVerifiedInstall([switch]$WithoutEmbeddedLock, [switch]$MismatchedEmbeddedLock) {
-    $version = Get-PinnedPiVersion
+    $version = (Get-PinnedPiRelease).version
     $script:NpmArgs = ''
     Set-CommandMock 'Invoke-WebRequest' { param($Uri, $OutFile) [IO.File]::WriteAllText($OutFile, 'archive') }
     Set-FunctionMock 'Test-PiSourceHash' { $true }
@@ -180,9 +186,10 @@ function test_installpi_rejects_mismatched_embedded_lock {
 }
 
 function test_installpi_verifies_cached_release_and_rejects_tamper {
-    $version = Get-PinnedPiVersion
+    $pins = Get-PinnedPiRelease
+    $version = $pins.version
     $root = Join-Path $env:LOCALAPPDATA 'dotfiles\pi'
-    $releaseId = -join ((Get-PiSourceDigest (Get-PinnedPiSourceHash)) | ForEach-Object { $_.ToString('x2') })
+    $releaseId = -join ((Get-PiSourceDigest $pins.sourceHash) | ForEach-Object { $_.ToString('x2') })
     $release = Join-Path $root "releases\$version-$($releaseId.Substring(0, 12))-digest2"
     New-Item -ItemType Directory -Force -Path (Join-Path $release 'dist\core'), (Join-Path $release 'dist\bundle') | Out-Null
     Copy-Item (Join-Path $script:RepoDir 'packages\pi-agent-npm-shrinkwrap.json') (Join-Path $release 'npm-shrinkwrap.json')
@@ -195,12 +202,27 @@ function test_installpi_verifies_cached_release_and_rejects_tamper {
     Assert-Throws { InstallPi } 'cached content tamper must be rejected'
 }
 
-function test_getpinnedpiversion_rejects_invalid_json {
-    $script:DotfilesDir = Join-Path $script:_TestTmp.FullName 'invalid-pi-lock'
+function test_getpinnedpirelease_rejects_invalid_json_or_hash {
+    $script:DotfilesDir = Join-Path $script:_TestTmp.FullName 'invalid-pi-release'
     New-Item -ItemType Directory -Force -Path (Join-Path $script:DotfilesDir 'packages') | Out-Null
-    '{"name":"@earendil-works/pi-coding-agent","version":"0.84.2"' | Set-Content (Join-Path $script:DotfilesDir 'packages\pi-agent-npm-shrinkwrap.json')
+    $path = Join-Path $script:DotfilesDir 'packages\pi-agent-release.json'
+    '{"version":"0.84.2"' | Set-Content -LiteralPath $path
+    Assert-Throws { Get-PinnedPiRelease } 'invalid release JSON must fail closed'
+    '{"version":"0.84.2","sourceHash":"sha256-invalid"}' | Set-Content -LiteralPath $path
+    Assert-Throws { Get-PinnedPiRelease } 'invalid release hash must fail closed'
+}
 
-    Assert-Throws { Get-PinnedPiVersion } 'invalid JSON lock must fail closed'
+function test_installpi_rejects_lock_version_different_from_manifest {
+    $script:DotfilesDir = Join-Path $script:_TestTmp.FullName 'mismatched-pi-release'
+    $packages = Join-Path $script:DotfilesDir 'packages'
+    $scripts = Join-Path $script:DotfilesDir 'scripts'
+    New-Item -ItemType Directory -Force -Path $packages, $scripts | Out-Null
+    Copy-Item (Join-Path $script:RepoDir 'packages\pi-agent-release.json') $packages
+    Copy-Item (Join-Path $script:RepoDir 'scripts\pi_package.py') $scripts
+    '{"version":"0.0.0","name":"@earendil-works/pi-coding-agent","packages":{"":{"version":"0.0.0","name":"@earendil-works/pi-coding-agent"}}}' |
+        Set-Content -LiteralPath (Join-Path $packages 'pi-agent-npm-shrinkwrap.json')
+    Assert-Throws { InstallPi } 'mismatched release and lock must fail closed'
+    Assert-False (Test-Path (Join-Path $env:LOCALAPPDATA 'dotfiles\pi')) 'must stop before staging the install'
 }
 
 function test_dotfile_script_is_ascii_for_windows_powershell {
@@ -240,24 +262,11 @@ function test_pireleasedigest_matches_windows_powershell {
     Assert-Equals $expected $actual 'Pi release digest must not depend on the PowerShell runtime'
 }
 
-function test_comparepipackagelocks_runs_in_windows_powershell {
+function test_getpinnedpirelease_runs_in_windows_powershell {
     $windowsPowerShell = Get-Command powershell.exe -ErrorAction SilentlyContinue
     if (-not $windowsPowerShell) { Skip-Test 'Windows PowerShell unavailable'; return }
     $escapedScript = $script:DotfileScript.Replace("'", "''")
-    $lock = (Join-Path $script:RepoDir 'packages\pi-agent-npm-shrinkwrap.json').Replace("'", "''")
-    $working = $script:_TestTmp.FullName.Replace("'", "''")
-    $probe = ". '$escapedScript' -NoMain; Compare-PiPackageLocks '$lock' '$lock' '$working'"
-
-    & $windowsPowerShell.Source -NoProfile -NonInteractive -Command $probe
-
-    Assert-Equals 0 $LASTEXITCODE
-}
-
-function test_getpinnedpiversion_runs_in_windows_powershell {
-    $windowsPowerShell = Get-Command powershell.exe -ErrorAction SilentlyContinue
-    if (-not $windowsPowerShell) { Skip-Test 'Windows PowerShell unavailable'; return }
-    $escapedScript = $script:DotfileScript.Replace("'", "''")
-    $probe = ". '$escapedScript' -NoMain; if ((Get-PinnedPiVersion) -notmatch '^\d+\.\d+\.\d+') { exit 1 }"
+    $probe = ". '$escapedScript' -NoMain; if ((Get-PinnedPiRelease).version -notmatch '^\d+\.\d+\.\d+') { exit 1 }"
 
     $oldDotfilesDir = $env:DOTFILES_DIR
     try {
@@ -288,7 +297,7 @@ function test_installpi_source_checksum_fails_before_install {
 function test_pi_release_validation_requires_version_and_entry {
     $dir = Join-Path $script:_TestTmp.FullName 'pi-release'
     New-Item -ItemType Directory -Force -Path (Join-Path $dir 'dist\core'), (Join-Path $dir 'dist\bundle') | Out-Null
-    $version = Get-PinnedPiVersion
+    $version = (Get-PinnedPiRelease).version
     $lock = Get-Content -Raw (Join-Path $script:RepoDir 'packages\pi-agent-npm-shrinkwrap.json')
     Copy-Item (Join-Path $script:RepoDir 'packages\pi-agent-npm-shrinkwrap.json') (Join-Path $dir 'npm-shrinkwrap.json')
     "{`"version`":`"$version`",`"dependencies`":{`"example-package`":`"1.0.0`"}}" | Set-Content (Join-Path $dir 'package.json')
@@ -308,6 +317,7 @@ function test_sync_ai_instructions_handles_optional_sources_and_preserves_previo
     $pi = Join-Path $env:USERPROFILE '.pi\agent\AGENTS.md'
     $hermes = Join-Path $env:USERPROFILE '.hermes\SOUL.md'
     New-Item -ItemType Directory -Force -Path $source, (Split-Path $pi -Parent) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $script:RepoDir 'config\shared\ai\install-manifest.json') -Destination $source
     Set-Content -LiteralPath $pi -Value 'previous Pi instructions'
     Set-Content -LiteralPath (Join-Path $source 'SOUL.md') -Value 'new Hermes instructions'
 
@@ -330,6 +340,23 @@ function test_sync_ai_instructions_handles_optional_sources_and_preserves_previo
     Assert-Equals 'previous Pi instructions' (Get-Content -LiteralPath $backups[0].FullName)
 }
 
+function test_sync_ai_instructions_reads_manifest_and_rejects_parent_traversal {
+    $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
+    $source = Join-Path $script:DotfilesDir 'config\shared\ai'
+    New-Item -ItemType Directory -Force -Path $source | Out-Null
+    Set-Content -LiteralPath (Join-Path $source 'rules.md') -Value 'shared rules'
+    $manifest = Join-Path $source 'install-manifest.json'
+    '{"instructions":[{"source":"rules.md","target":"custom/rules.md"}]}' |
+        Set-Content -LiteralPath $manifest
+    SyncAiInstructions
+    Assert-Equals 'shared rules' (Get-Content -LiteralPath (Join-Path $env:USERPROFILE 'custom\rules.md'))
+
+    '{"instructions":[{"source":"rules.md","target":"../escaped.md"}]}' |
+        Set-Content -LiteralPath $manifest
+    Assert-Throws { SyncAiInstructions } 'parent traversal must fail closed'
+    Assert-False (Test-Path -LiteralPath (Join-Path $script:_TestTmp.FullName 'escaped.md'))
+}
+
 function test_sync_ai_skills_copies_only_declared_skill_directories {
     $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
     $source = Join-Path $script:DotfilesDir 'config\shared\ai'
@@ -341,6 +368,7 @@ function test_sync_ai_skills_copies_only_declared_skill_directories {
     $rex = Join-Path $env:USERPROFILE '.agents\skills\rex'
     $reference = Join-Path $shared 'references'
     New-Item -ItemType Directory -Force -Path $reference, $native, $incomplete, $rex, $sharedTarget | Out-Null
+    Copy-Item -LiteralPath (Join-Path $script:RepoDir 'config\shared\ai\install-manifest.json') -Destination $source
     Set-Content -LiteralPath (Join-Path $shared 'SKILL.md') -Value 'shared skill'
     Set-Content -LiteralPath (Join-Path $reference 'guide.md') -Value 'reference'
     Set-Content -LiteralPath (Join-Path $native 'SKILL.md') -Value 'Hermes skill'
@@ -370,10 +398,13 @@ function Initialize-TestPiConfigSeeds {
     $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
     $seedDir = Join-Path $script:DotfilesDir 'config\shared\ai\pi'
     $mergeDir = Join-Path $script:DotfilesDir 'scripts\seed_merge'
-    New-Item -ItemType Directory -Force -Path $seedDir, $mergeDir | Out-Null
+    $packages = Join-Path $script:DotfilesDir 'packages'
+    New-Item -ItemType Directory -Force -Path $seedDir, $mergeDir, $packages | Out-Null
     Copy-Item (Join-Path $script:RepoDir 'scripts\seed_merge\*') $mergeDir
+    Copy-Item (Join-Path $script:RepoDir 'packages\pi-extensions-release.json') $packages
+    Copy-Item (Join-Path $script:RepoDir 'config\shared\ai\pi\settings.json') $seedDir
     '{}' | Set-Content -LiteralPath (Join-Path $seedDir 'mcp.json')
-    foreach ($name in 'settings.json', 'keybindings.json', 'web-search.json') {
+    foreach ($name in 'keybindings.json', 'web-search.json') {
         '{}' | Set-Content -LiteralPath (Join-Path $seedDir $name)
     }
     'extension' | Set-Content -LiteralPath (Join-Path $seedDir 'codex-status.js')
@@ -430,10 +461,8 @@ function test_syncpiconfigs_rejects_directory_direct_copy_destination {
 }
 
 function test_syncpiconfigs_creates_writable_seed_files {
-    $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
+    Initialize-TestPiConfigSeeds | Out-Null
     $seedDir = Join-Path $script:DotfilesDir 'config\shared\ai\pi'
-    New-Item -ItemType Directory -Force -Path $seedDir | Out-Null
-    '{"theme":"dark"}' | Set-Content (Join-Path $seedDir 'settings.json')
     '{"app.model.cycleForward":[],"app.model.cycleBackward":[]}' | Set-Content (Join-Path $seedDir 'keybindings.json')
     '{"workflow":"none"}' | Set-Content (Join-Path $seedDir 'web-search.json')
     '{"mcpServers":{"unixOnly":{"command":"unix"}}}' | Set-Content (Join-Path $seedDir 'mcp.json')
@@ -455,6 +484,10 @@ function test_syncpiconfigs_creates_writable_seed_files {
     $mcp = Join-Path $env:USERPROFILE '.pi\agent\mcp.json'
     $extensionDir = Join-Path $env:USERPROFILE '.pi\agent\extensions'
     Assert-FileExists $settings
+    $pin = Get-Content -Raw (Join-Path $script:DotfilesDir 'packages\pi-extensions-release.json') | ConvertFrom-Json
+    $applied = Get-Content -Raw $settings | ConvertFrom-Json
+    Assert-Equals "./locked-extensions/releases/$($pin.releaseId)/node_modules/pi-web-access" $applied.packages[0]
+    Assert-Contains (Get-Content -Raw (Join-Path $baseDir 'settings.json')) '@PI_EXTENSIONS_RELEASE@'
     Assert-FileExists $keybindings
     Assert-FileExists $webSearch
     Assert-FileExists $mcp
@@ -511,15 +544,10 @@ function test_syncpiconfigs_rejects_overlapping_sync {
 
 function test_syncpiconfigs_skips_only_unchanged_regular_direct_copies {
     if (Try-Skip-If-No-Symlink-Privilege) { return }
-    $script:DotfilesDir = Join-Path $env:USERPROFILE 'dotfiles'
+    Initialize-TestPiConfigSeeds | Out-Null
     $seedDir = Join-Path $script:DotfilesDir 'config\shared\ai\pi'
     $extensionDir = Join-Path $env:USERPROFILE '.pi\agent\extensions'
-    New-Item -ItemType Directory -Force -Path $seedDir, $extensionDir | Out-Null
-    '{}' | Set-Content -LiteralPath (Join-Path $seedDir 'mcp.json')
-
-    foreach ($name in 'settings.json', 'keybindings.json', 'web-search.json') {
-        '{}' | Set-Content -LiteralPath (Join-Path $seedDir $name)
-    }
+    New-Item -ItemType Directory -Force -Path $extensionDir | Out-Null
     'linked replacement' | Set-Content -LiteralPath (Join-Path $seedDir 'codex-status.js')
     $external = Join-Path $script:_TestTmp.FullName 'external-codex-status.js'
     'external' | Set-Content -LiteralPath $external

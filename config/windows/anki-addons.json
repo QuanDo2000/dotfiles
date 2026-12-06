@@ -2,6 +2,13 @@
   {
     "id": "2055492159",
     "name": "AnkiConnect",
+    "archive": {
+      "sha256": "4b48e03a0c978de5bb0669ae839247782c8ca1a7da5dc9531c2c9c681e3a828a",
+      "mod": 1795913499,
+      "min_point_version": 15,
+      "max_point_version": 260800,
+      "branch_index": 2
+    },
     "config": {
       "webBindAddress": "127.0.0.1",
       "webBindPort": 8765,
@@ -14,6 +21,13 @@
   {
     "id": "876946123",
     "name": "Pass/Fail 2",
+    "archive": {
+      "sha256": "fb4c98a63d76384204b59cea75702939cc23b6e7f4eb6c73c307b2a810573c4f",
+      "mod": 1717466194,
+      "min_point_version": 15,
+      "max_point_version": 66,
+      "branch_index": 0
+    },
     "config": {
       "toggle_names_textcolors": "0",
       "again_button_name": "Fail",
@@ -25,6 +39,13 @@
   {
     "id": "1923741581",
     "name": "Zoom 24 (Fork by Shige)",
+    "archive": {
+      "sha256": "cf098168c9e60c6efc5e16b322ff2e832fe809f873b87204d438e030a77e8742",
+      "mod": 1791574710,
+      "min_point_version": 1,
+      "max_point_version": 260903,
+      "branch_index": 0
+    },
     "config": {
       "overview_zoom_default": 1.0,
       "review_zoom_default": 1.0,

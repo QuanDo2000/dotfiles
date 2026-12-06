@@ -16,6 +16,21 @@ let
     inherit source;
     force = true;
   };
+  aiManifest = builtins.fromJSON (builtins.readFile ./shared/ai/install-manifest.json);
+  aiRelative = path:
+    assert lib.assertMsg
+      (builtins.match "[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*" path != null
+        && lib.all (part: part != "." && part != "..") (lib.splitString "/" path))
+      "Invalid AI install manifest path: ${path}";
+    path;
+  aiInstructions = builtins.listToAttrs (lib.concatMap
+    (entry: let
+      source = ./shared/ai + "/${aiRelative entry.source}";
+    in lib.optional (builtins.pathExists source) (lib.nameValuePair (aiRelative entry.target) { inherit source; }))
+    aiManifest.instructions);
+  aiSkills = lib.mergeAttrsList (map
+    (entry: skillFiles (./shared/ai + "/${aiRelative entry.source}") (aiRelative entry.target))
+    aiManifest.skillSets);
   skillFiles = root: target:
     let
       entries = if builtins.pathExists root then builtins.readDir root else { };
@@ -49,6 +64,7 @@ let
   };
   piExtensionsPins = builtins.fromJSON (builtins.readFile ../packages/pi-extensions-release.json);
   piExtensionsReleaseId = piExtensionsPins.releaseId;
+  ankiZoomRelease = builtins.fromJSON (builtins.readFile ../packages/anki-zoom-release.json);
   ankiWithAddons = pkgs.anki.withAddons [
     (pkgs.ankiAddons.passfail2.withConfig {
       config = {
@@ -61,10 +77,10 @@ let
     })
     ((pkgs.anki-utils.buildAnkiAddon {
       pname = "zoom24";
-      version = "2026-10-10";
+      inherit (ankiZoomRelease) version;
       src = pkgs.fetchzip {
-        url = "https://ankiweb.net/shared/download/1923741581?v=2.1&p=2509004";
-        hash = "sha256-y87rfY7riA5dRAXfDQW/WrLV+oDN2n7u81eyDUdXYSg=";
+        inherit (ankiZoomRelease) url;
+        hash = ankiZoomRelease.sourceHash;
         extension = "zip";
         stripRoot = false;
       };
@@ -201,14 +217,8 @@ in
   ++ lib.optionals storageOffsiteBackup [ pkgs.restic ];
 
   home.file = (lib.optionalAttrs (personalApps && pkgs.stdenv.hostPlatform.isLinux) obsidianFiles)
-    // lib.optionalAttrs (builtins.pathExists ./shared/ai/AGENTS.md) {
-      ".pi/agent/AGENTS.md".source = ./shared/ai/AGENTS.md;
-    }
-    // lib.optionalAttrs (builtins.pathExists ./shared/ai/SOUL.md) {
-      ".hermes/SOUL.md".source = ./shared/ai/SOUL.md;
-    }
-    // skillFiles ./shared/ai/skills ".agents/skills"
-    // skillFiles ./shared/ai/hermes/skills ".hermes/skills"
+    // aiInstructions
+    // aiSkills
     // {
     ".config/dotfiles/profile" = profileFile;
     # Preserve replacement when Home Manager forwards the XDG file's default force = false.
@@ -731,11 +741,16 @@ in
       base="$HOME/.local/state/dotfiles/pi/$name"
 
       mkdir -p "$(dirname "$target")"
-      if [ -f "$target" ] && [ ! -L "$target" ]; then
-        if [ -w "$repo_seed" ]; then
+      seed_args=()
+      if [ "$name" = settings.json ]; then
+        if [ -L "$target" ]; then rm -f "$target"; fi
+        seed_args=(--extension-release "${../packages/pi-extensions-release.json}")
+      fi
+      if [ "$name" = settings.json ] || { [ -f "$target" ] && [ ! -L "$target" ]; }; then
+        if [ -f "$target" ] && [ -w "$repo_seed" ]; then
           apply_seed="$repo_seed"
         fi
-        "${pkgs.python3}/bin/python3" "${../scripts/seed_merge}/pi.py" "$target" "$source" "$apply_seed" "$base" || echo "Warning: failed to sync Pi $name seed" >&2
+        "${pkgs.python3}/bin/python3" "${../scripts/seed_merge}/pi.py" "$target" "$source" "$apply_seed" "$base" "''${seed_args[@]}" || echo "Warning: failed to sync Pi $name seed" >&2
       else
         rm -f "$target"
         cp "$source" "$target"

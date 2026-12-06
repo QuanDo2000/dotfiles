@@ -2,6 +2,57 @@
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers.sh"
 
+test_pi_settings_render_release_without_overwriting_local_entries() {
+  python3 - "$REPO_DIR" <<'PY'
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+repo = Path(sys.argv[1])
+temporary = tempfile.TemporaryDirectory()
+root = Path(temporary.name)
+seed = root / "seed.json"
+shutil.copyfile(repo / "config/shared/ai/pi/settings.json", seed)
+live, base, manifest = (root / name for name in ("live.json", "base.json", "release.json"))
+helper = repo / "scripts/seed_merge/pi.py"
+old_id, new_id = "a" * 64, "b" * 64
+old_path = f"./locked-extensions/releases/{old_id}/node_modules/pi-web-access"
+new_path = old_path.replace(old_id, new_id)
+
+def sync(release_id, apply="-"):
+    manifest.write_text(json.dumps({"releaseId": release_id}))
+    return subprocess.run([sys.executable, helper, live, seed, apply, base, "--extension-release", manifest], capture_output=True)
+
+assert sync(old_id).returncode == 0
+live_settings = json.loads(live.read_text())
+assert live_settings["packages"] == [old_path]
+# Model users upgrading from a baseline that still contains a concrete path.
+shutil.copyfile(live, base)
+custom = f"./locked-extensions/releases/{old_id}/node_modules/user-extension"
+custom_key = json.dumps({"source": custom, "scope": "user"}, separators=(",", ":"))
+live_settings["packages"].append(custom)
+live_settings["extensionChangelogVersions"][custom_key] = "custom"
+live_settings["notes"] = old_path
+live.write_text(json.dumps(live_settings))
+
+result = sync(new_id, seed)
+assert result.returncode == 0, result.stderr
+applied = json.loads(live.read_text())
+assert applied["packages"] == [new_path, custom]
+assert applied["notes"] == old_path
+assert applied["extensionChangelogVersions"][custom_key] == "custom"
+assert new_path in [json.loads(key)["source"] for key in applied["extensionChangelogVersions"]]
+assert new_id not in seed.read_text() and new_id not in base.read_text()
+assert "@PI_EXTENSIONS_RELEASE@" in seed.read_text() and "@PI_EXTENSIONS_RELEASE@" not in live.read_text()
+versions = [path.read_bytes() for path in (live, seed, base)]
+assert sync("invalid", seed).returncode != 0
+assert [path.read_bytes() for path in (live, seed, base)] == versions
+PY
+}
+
 test_pi_seed_merge_distinguishes_booleans_from_numbers() {
   local tmp script
   tmp="$(mktemp -d)"

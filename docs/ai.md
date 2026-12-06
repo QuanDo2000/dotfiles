@@ -2,7 +2,9 @@
 
 ## Agent instructions and skills
 
-Dotfiles manages these files independently, only when their sources exist:
+The [AI install manifest](../config/shared/ai/install-manifest.json) defines
+the mappings for both Unix and Windows. Dotfiles manages these files
+independently, only when their sources exist:
 
 | Source in `config/shared/ai/` | Destination under the user's home |
 | --- | --- |

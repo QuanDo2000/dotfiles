@@ -1,0 +1,10 @@
+{
+  "instructions": [
+    { "source": "AGENTS.md", "target": ".pi/agent/AGENTS.md" },
+    { "source": "SOUL.md", "target": ".hermes/SOUL.md" }
+  ],
+  "skillSets": [
+    { "source": "skills", "target": ".agents/skills", "backup": "shared" },
+    { "source": "hermes/skills", "target": ".hermes/skills", "backup": "hermes" }
+  ]
+}

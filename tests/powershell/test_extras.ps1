@@ -2,13 +2,13 @@
 
 function TestSetup {
     Initialize-TestEnv | Out-Null
+    $script:OriginalExtrasDotfilesDir = $script:DotfilesDir
     $script:DotfilesDir = $script:RepoDir
-    $script:OriginalFiraCodePins = @($script:FiraCodeNerdFontVersion, $script:FiraCodeNerdFontUrl, $script:FiraCodeNerdFontSha256)
 }
 
 function TestTeardown {
     foreach ($command in 'Get-Command', 'Invoke-WebRequest', 'New-ItemProperty', 'icacls', 'fnm') { Clear-CommandMock $command }
-    $script:FiraCodeNerdFontVersion, $script:FiraCodeNerdFontUrl, $script:FiraCodeNerdFontSha256 = $script:OriginalFiraCodePins
+    $script:DotfilesDir = $script:OriginalExtrasDotfilesDir
     Clear-TestEnv
 }
 
@@ -19,12 +19,22 @@ function New-TestFontArchive($Path, $Content = 'new font') {
     Compress-Archive -Path (Join-Path $source '*') -DestinationPath $Path
 }
 
-function Use-TestFontRelease($Archive) {
-    $script:FiraCodeNerdFontVersion = '9.9.9'
-    $script:FiraCodeNerdFontUrl = 'https://example.test/FiraCode.zip'
-    $script:FiraCodeNerdFontSha256 = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
+function Write-TestFontRelease($Hash, $Url = 'https://github.com/ryanoasis/nerd-fonts/releases/download/v9.9.9/FiraCode.zip') {
+    $script:DotfilesDir = Join-Path $script:_TestTmp.FullName 'font-pins'
+    $packages = Join-Path $script:DotfilesDir 'packages'
+    New-Item -ItemType Directory -Force -Path $packages | Out-Null
+    @{ version = '9.9.9'; url = $Url; sha256 = $Hash } | ConvertTo-Json |
+        Set-Content -LiteralPath (Join-Path $packages 'firacode-nerd-font-release.json') -Encoding ascii
+}
+
+function Use-TestFontRelease($Archive, $ExpectedHash) {
+    if (-not $ExpectedHash) {
+        $ExpectedHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    Write-TestFontRelease $ExpectedHash
     Set-CommandMock 'Invoke-WebRequest' {
         param($Uri, $OutFile, [switch]$UseBasicParsing)
+        Assert-Equals 'https://github.com/ryanoasis/nerd-fonts/releases/download/v9.9.9/FiraCode.zip' $Uri
         Copy-Item -LiteralPath $script:TestFontArchive -Destination $OutFile
     }
     $script:RegisteredFonts = @{}
@@ -52,11 +62,18 @@ function test_installfiracodenerdfont_verifies_hash_before_extracting {
     $script:Dry = $false
     $script:TestFontArchive = Join-Path $script:_TestTmp.FullName 'FiraCode.zip'
     New-TestFontArchive $script:TestFontArchive
-    Use-TestFontRelease $script:TestFontArchive
-    $script:FiraCodeNerdFontSha256 = '0' * 64
+    Use-TestFontRelease $script:TestFontArchive ('0' * 64)
 
     Assert-Throws { InstallFiraCodeNerdFont 6>&1 | Out-Null } 'font checksum mismatch should fail'
     Assert-False (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts')) 'mismatched archive must not install fonts'
+}
+
+function test_installfiracodenerdfont_rejects_unexpected_manifest_url_before_download {
+    Write-TestFontRelease ('0' * 64) 'https://example.test/FiraCode.zip'
+    $script:FontDownloadAttempted = $false
+    Set-CommandMock 'Invoke-WebRequest' { $script:FontDownloadAttempted = $true }
+    Assert-Throws { InstallFiraCodeNerdFont 6>&1 | Out-Null } 'pin must name the official archive for the exact version'
+    Assert-False $script:FontDownloadAttempted
 }
 
 function test_installfiracodenerdfont_rejects_archive_without_fonts {
@@ -73,7 +90,7 @@ function test_installfiracodenerdfont_rejects_archive_without_fonts {
 
 function test_installfiracodenerdfont_skips_download_when_complete_pinned_set_is_installed {
     $script:Dry = $false
-    $script:FiraCodeNerdFontVersion = '9.9.9'
+    Write-TestFontRelease ('0' * 64)
     $fontDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
     $styles = 'Bold', 'Light', 'Medium', 'Regular', 'Retina', 'SemiBold'
     $families = 'FiraCodeNerdFont', 'FiraCodeNerdFontMono', 'FiraCodeNerdFontPropo'

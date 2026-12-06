@@ -1,21 +1,36 @@
-{ lib, buildNpmPackage, fetchurl, makeWrapper, nodejs, python3 }:
+{
+  lib,
+  buildNpmPackage,
+  fetchurl,
+  makeWrapper,
+  nodejs,
+  python3,
+}:
 
-buildNpmPackage rec {
+let
+  release = builtins.fromJSON (builtins.readFile ./pi-agent-release.json);
+in
+buildNpmPackage {
   pname = "pi-coding-agent";
-  version = "1.8.0";
+  inherit (release) version npmDepsHash;
 
   src = fetchurl {
-    url = "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-${version}.tgz";
-    hash = "sha256-MrC6bcFRpMo+9GOE56YoNd9aeF90+BugzxHXvipdtrw=";
+    url = "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-${release.version}.tgz";
+    hash = release.sourceHash;
   };
-
-  npmDepsHash = "sha256-awmDLysqeQNOnGGejdsUN+Dw1K3xLQtTqaaDPauTVSQ=";
   dontNpmBuild = true;
-  npmFlags = [ "--omit=dev" "--ignore-scripts" ];
-  nativeBuildInputs = [ makeWrapper python3 ];
+  npmFlags = [
+    "--omit=dev"
+    "--ignore-scripts"
+  ];
+  nativeBuildInputs = [
+    makeWrapper
+    python3
+  ];
 
   postPatch = ''
-    ${lib.getExe nodejs} -e 'const fs = require("node:fs"); const packageJson = JSON.parse(fs.readFileSync("package.json", "utf8")); delete packageJson.devDependencies; fs.writeFileSync("package.json", JSON.stringify(packageJson));'
+    ${lib.getExe python3} ${../scripts/pi_package.py} strip-dev-dependencies package.json
+    ${lib.getExe python3} ${../scripts/pi_package.py} check-lock ${./pi-agent-npm-shrinkwrap.json} ${lib.escapeShellArg release.version}
     cp ${./pi-agent-npm-shrinkwrap.json} npm-shrinkwrap.json
   '';
 

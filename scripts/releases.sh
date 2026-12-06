@@ -28,24 +28,19 @@ PY
 }
 
 function _write_nix_installer_pins {
-  local linux_hash="$1" darwin_hash="$2"
-  local packages_file="${3:-$DOTFILES_DIR/scripts/packages.sh}" tmp
-  [[ -f "$packages_file" ]] || return 1
-  tmp="$(mktemp "${packages_file}.tmp.XXXXXX")" || return 1
-  cp -p "$packages_file" "$tmp" || { rm -f "$tmp"; return 1; }
-  if ! sed -E \
-    -e 's#^NIX_INSTALLER_X86_64_LINUX_SHA256="[0-9a-f]+"#NIX_INSTALLER_X86_64_LINUX_SHA256="'"$linux_hash"'"#' \
-    -e 's#^NIX_INSTALLER_AARCH64_DARWIN_SHA256="[0-9a-f]+"#NIX_INSTALLER_AARCH64_DARWIN_SHA256="'"$darwin_hash"'"#' \
-    "$packages_file" > "$tmp"; then
+  local version="$1" linux_hash="$2" darwin_hash="$3"
+  local pins_file="$DOTFILES_DIR/packages/nix-installer-pins.txt" tmp
+  local NIX_BOOTSTRAP_VERSION NIX_INSTALLER_X86_64_LINUX_SHA256 NIX_INSTALLER_AARCH64_DARWIN_SHA256
+  _read_nix_installer_pins "$pins_file" || return 1
+  [[ "$NIX_BOOTSTRAP_VERSION" == "$version" && "$linux_hash" =~ ^[0-9a-f]{64}$ \
+    && "$darwin_hash" =~ ^[0-9a-f]{64}$ ]] || return 1
+  tmp="$(mktemp "${pins_file}.tmp.XXXXXX")" || return 1
+  if ! cp -p "$pins_file" "$tmp" ||
+    ! printf 'version=%s\nx86_64-linux=%s\naarch64-darwin=%s\n' "$version" "$linux_hash" "$darwin_hash" > "$tmp" ||
+    ! mv "$tmp" "$pins_file"; then
     rm -f "$tmp"
     return 1
   fi
-  if ! grep -qxF "NIX_INSTALLER_X86_64_LINUX_SHA256=\"$linux_hash\"" "$tmp" \
-    || ! grep -qxF "NIX_INSTALLER_AARCH64_DARWIN_SHA256=\"$darwin_hash\"" "$tmp"; then
-    rm -f "$tmp"
-    return 1
-  fi
-  mv "$tmp" "$packages_file" || { rm -f "$tmp"; return 1; }
 }
 
 function _update_nix_installer_pins {
@@ -54,6 +49,9 @@ function _update_nix_installer_pins {
     return
   fi
 
+  local NIX_BOOTSTRAP_VERSION NIX_INSTALLER_X86_64_LINUX_SHA256 NIX_INSTALLER_AARCH64_DARWIN_SHA256
+  _read_nix_installer_pins "$DOTFILES_DIR/packages/nix-installer-pins.txt" \
+    || fail "Invalid or missing Nix installer pins"
   local tmp_dir linux_file darwin_file linux_hash darwin_hash
   tmp_dir="$(mktemp -d)" || fail "Failed to create Nix installer temp directory"
   linux_file="$tmp_dir/nix-installer-x86_64-linux"
@@ -84,7 +82,7 @@ function _update_nix_installer_pins {
     info "Nix installer checksums already current"
     return
   fi
-  if ! _write_nix_installer_pins "$linux_hash" "$darwin_hash"; then
+  if ! _write_nix_installer_pins "$NIX_BOOTSTRAP_VERSION" "$linux_hash" "$darwin_hash"; then
     rm -rf "$tmp_dir"
     fail "Failed to update Nix installer checksums"
   fi
@@ -133,8 +131,7 @@ function _download_pi_package_lock {
     tar -xOzf "$tarball" package/package.json > "$tmp_dir/package.json" \
       || { rm -rf "$tmp_dir"; fail "Failed to extract Pi package metadata"; }
     # Match pi-agent.nix: development dependencies are not part of the installed CLI.
-    jq 'del(.devDependencies)' "$tmp_dir/package.json" > "$tmp_dir/runtime.json" \
-      && mv "$tmp_dir/runtime.json" "$tmp_dir/package.json" \
+    python3 "$DOTFILES_DIR/scripts/pi_package.py" strip-dev-dependencies "$tmp_dir/package.json" \
       || { rm -rf "$tmp_dir"; fail "Failed to prepare Pi package metadata"; }
     (
       cd "$tmp_dir" \
@@ -161,30 +158,6 @@ function _prefetch_release_npm_deps_hash {
   local label="$1" lock_file="$2"
   nix run "path:$DOTFILES_DIR#prefetch-npm-deps" -- "$lock_file" \
     || fail "Failed to prefetch $label npm deps"
-}
-
-function _write_release_package {
-  local label="$1" package_file="$2" version="$3" src_hash="$4" deps_hash="$5" output_file="${6:-}"
-  [[ -f "$package_file" ]] || fail "Missing $label package file: $package_file"
-  [[ -n "$output_file" && "$output_file" != "$package_file" ]] || fail "Separate staging output required for $label"
-  sed -E \
-    -e 's#version = "[^"]+";#version = "'"$version"'";#' \
-    -e 's#^([[:space:]]*hash = ")[^"]+(";)$#\1'"$src_hash"'\2#' \
-    -e 's#npmDepsHash = "[^"]+";#npmDepsHash = "'"$deps_hash"'";#' \
-    "$package_file" > "$output_file" \
-    || fail "Failed to update $label package file"
-}
-
-function _validate_release_files {
-  local label="$1" package_file="$2" lock_file="$3" version="$4" src_hash="$5" deps_hash="$6"
-  nix-instantiate --parse "$package_file" >/dev/null \
-    || fail "Failed to parse staged $label package"
-  jq empty "$lock_file" \
-    || fail "Failed to parse staged $label package lock"
-  grep -qF "version = \"$version\";" "$package_file" \
-    && grep -qF "hash = \"$src_hash\";" "$package_file" \
-    && grep -qF "npmDepsHash = \"$deps_hash\";" "$package_file" \
-    || fail "Staged $label package does not contain expected pins"
 }
 
 # flock is tied to the inherited open file description: Python can acquire it,
@@ -444,15 +417,30 @@ function _download_obsidian_headless_package_lock {
 
 function _update_obsidian_headless_package { _update_npm_release_package obsidian_headless; }
 
+function _npm_release_version {
+  jq -er '.version | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"))' "$2" \
+    || fail "Failed to read version from $1 release manifest: $2"
+}
+
+function _write_npm_release_manifest {
+  local label="$1" manifest="$2" version="$3" source_hash="$4" deps_hash="$5" output="${6:-}"
+  [[ -f "$manifest" ]] || fail "Missing $label release manifest: $manifest"
+  [[ -n "$output" && "$output" != "$manifest" ]] || fail "Separate staging output required for $label"
+  jq -en --arg version "$version" --arg sourceHash "$source_hash" --arg npmDepsHash "$deps_hash" '
+    select(all($sourceHash, $npmDepsHash; test("^sha256-[A-Za-z0-9+/]{43}=$")))
+    | {version: $version, sourceHash: $sourceHash, npmDepsHash: $npmDepsHash}
+  ' > "$output" || fail "Failed to write $label release manifest"
+}
+
 function _update_npm_release_package {
-  local name="$1" label npm_package package_name lock_name transaction
+  local name="$1" label npm_package package_name lock_name legacy_transaction
   case "$name" in
     pi)
       label=Pi npm_package=@earendil-works/pi-coding-agent
-      package_name=pi-agent.nix lock_name=pi-agent-npm-shrinkwrap.json transaction=pi ;;
+      package_name=pi-agent-release.json lock_name=pi-agent-npm-shrinkwrap.json legacy_transaction=pi ;;
     obsidian_headless)
       label="Obsidian Headless" npm_package=obsidian-headless
-      package_name=obsidian-headless.nix lock_name=obsidian-headless-package-lock.json transaction=obsidian ;;
+      package_name=obsidian-headless-release.json lock_name=obsidian-headless-package-lock.json legacy_transaction=obsidian ;;
     *) fail "Unknown npm release: $name" ;;
   esac
   if [[ "$DRY" == "true" ]]; then
@@ -460,16 +448,19 @@ function _update_npm_release_package {
     return
   fi
 
+  if _release_transaction_pending "$DOTFILES_DIR/packages/.$legacy_transaction-update.transaction"; then
+    fail "Interrupted legacy $label update: recover it with the previous dotfile version before updating the release manifest"
+  fi
   local package_file="$DOTFILES_DIR/packages/$package_name"
   local lock_file="$DOTFILES_DIR/packages/$lock_name"
   [[ -f "$package_file" ]] || fail "Missing $label package file: $package_file"
   [[ -f "$lock_file" ]] || fail "Missing $label package lock: $lock_file"
   (
-    local transaction_dir="$DOTFILES_DIR/packages/.$transaction-update.transaction"
+    local transaction_dir="$DOTFILES_DIR/packages/.$legacy_transaction-release-update.transaction"
     local stage_dir="" version current_version tmp_package tmp_lock prefetched src_hash archive deps_hash
     if ! _release_transaction_pending "$transaction_dir"; then
       version="$(_latest_npm_package_version "$npm_package")" || return 1
-      current_version="$(sed -n 's/^[[:space:]]*version = "\([^"]*\)";.*/\1/p' "$package_file")"
+      current_version="$(_npm_release_version "$label" "$package_file")" || return 1
       if [[ "$current_version" == "$version" ]]; then
         info "$label package already at $version"
         return
@@ -481,7 +472,7 @@ function _update_npm_release_package {
     _acquire_release_transaction "$transaction_dir" "$package_file" "$lock_file" "$label package" || return $?
 
     version="$(_latest_npm_package_version "$npm_package")" || return 1
-    current_version="$(sed -n 's/^[[:space:]]*version = "\([^"]*\)";.*/\1/p' "$package_file")"
+    current_version="$(_npm_release_version "$label" "$package_file")" || return 1
     if [[ "$current_version" == "$version" ]]; then
       info "$label package already at $version"
       return
@@ -503,12 +494,17 @@ function _update_npm_release_package {
     fi
     IFS=$'\t' read -r src_hash archive <<< "$prefetched"
     "_download_${name}_package_lock" "$version" "$tmp_lock" "$archive" || return $?
+    if [[ "$name" == pi ]]; then
+      python3 "$DOTFILES_DIR/scripts/pi_package.py" check-lock "$tmp_lock" "$version" \
+        || fail "Staged Pi package lock does not match the release"
+    else
+      jq -e 'type == "object"' "$tmp_lock" >/dev/null || fail "Invalid staged $label package lock"
+    fi
     if ! deps_hash="$(_prefetch_release_npm_deps_hash "$label" "$tmp_lock")"; then
       printf '%s\n' "$deps_hash"
       return 1
     fi
-    _write_release_package "$label" "$package_file" "$version" "$src_hash" "$deps_hash" "$tmp_package" || return $?
-    _validate_release_files "$label" "$tmp_package" "$tmp_lock" "$version" "$src_hash" "$deps_hash" || return $?
+    _write_npm_release_manifest "$label" "$package_file" "$version" "$src_hash" "$deps_hash" "$tmp_package" || return $?
     _install_release_file_pair "$tmp_package" "$package_file" "$tmp_lock" "$lock_file" "$label package" "$transaction_dir"
   )
 }

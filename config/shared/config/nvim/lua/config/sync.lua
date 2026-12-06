@@ -227,4 +227,17 @@ function M.runtime_complete()
   return ok and complete == true
 end
 
+-- The probe and restore run in separate headless processes because init.lua
+-- uses DOTFILE_NVIM_SYNC to configure plugin loading and concurrency.
+function M.report_current()
+  if M.runtime_complete() then print("RAW_NEOVIM_SYNC_CURRENT") end
+end
+
+function M.restore_runtime(clean)
+  M.plugins(clean)
+  M.tools()
+  M.parsers()
+  print("RAW_NEOVIM_SYNC_OK")
+end
+
 return M

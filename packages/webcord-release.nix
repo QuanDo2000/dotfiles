@@ -2,10 +2,11 @@
 
 let
   pname = "webcord";
-  version = "4.14.0";
+  release = builtins.fromJSON (builtins.readFile ./webcord-release.json);
+  inherit (release) version;
   src = fetchurl {
     url = "https://github.com/SpacingBat3/WebCord/releases/download/v${version}/WebCord-${version}-x64.AppImage";
-    hash = "sha256-ZtwpF09giiFrBKA17QNtnsJNBr3UcuylxarOdHt3MRw=";
+    hash = release.sourceHash;
   };
   contents = appimageTools.extract { inherit pname version src; };
 in

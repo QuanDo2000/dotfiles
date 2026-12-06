@@ -17,17 +17,18 @@ Generic Linux and Debian use `${username}@linux`; Arch uses
 `dotfile packages` installs upstream Nix only if no Nix client is found after
 loading existing profiles. It uses an existing `home-manager` when available,
 and falls back to the pinned `~/dotfiles#home-manager` app for bootstrap.
-On x86_64 Linux and Apple Silicon macOS, bootstrap downloads the official Nix
-2.35.3 release archive over HTTPS, checks its tracked SHA-256 before extraction
+On x86_64 Linux and Apple Silicon macOS, bootstrap downloads the pinned official
+Nix release archive over HTTPS, checks its tracked SHA-256 before extraction
 or execution, and runs its installer explicitly in multi-user mode (`--daemon`),
 accepting the installation prompts as the previous bootstrap did. It enables
 `nix-command flakes` for the following flake bootstrap and adds no floating channel.
 macOS must be version 14 or newer. Bootstrap requires `tar` with xz support and
 `sha256sum` or `shasum`; it does not migrate
 or replace an existing Lix/Nix installation. Other bootstrap platforms fail closed.
-`dotfile nix-installer` refreshes both platform archive hashes for the fixed
-`NIX_BOOTSTRAP_VERSION` in `scripts/packages.sh`, without selecting a newer release
-or installing anything. Full dependency updates use the same pin maintenance.
+`dotfile nix-installer` refreshes both archive hashes in the
+[Nix installer pins](../packages/nix-installer-pins.txt) without changing the
+version or installing anything. The bootstrap reads those pins without Nix,
+Python, or jq. Full dependency updates use the same pin maintenance.
 Review hash changes before committing; change the version only as a deliberate,
 reviewed release update.
 
