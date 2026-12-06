@@ -17,6 +17,10 @@
     "openrouter/z-ai/glm-5.3-flash",
     "openrouter/deepseek/deepseek-v4.1-flash"
   ],
+  "extensions": [
+    "-extensions/omarchy/extensions/web-fetch.ts",
+    "-extensions/omarchy/extensions/web-search.ts"
+  ],
   "followUpMode": "all",
   "hideThinkingBlock": true,
   "packages": [

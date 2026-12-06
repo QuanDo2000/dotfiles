@@ -215,3 +215,78 @@ test_nvim_lock_seed_live_installs_tracked_lock() {
   bash "$REPO_DIR/scripts/seed_nvim_lock.sh" "$HOME/seed.json" "$HOME/config/nvim/lazy-lock.json"
   assert_equals '{"pins":"tracked"}' "$(<"$HOME/config/nvim/lazy-lock.json")"
 }
+
+setup_legacy_generation() {
+  local files_root="${1:-/nix/store/example-home-manager-files}"
+  local cfg="${2:-$HOME/config}"
+  local dat="${3:-$HOME/data}"
+  local include_mark="${4:-false}"
+  local gen="$HOME/fake-generation"
+  rm -rf -- "$gen"
+  mkdir -p "$gen" "$XDG_STATE_HOME/home-manager/gcroots"
+  ln -sfn "$files_root" "$gen/home-files"
+  {
+    printf '_iNote "Activating %%s" "backupOmarchyConfigs"\n'
+    printf 'run /nix/store/bash/bin/bash /nix/store/abc-backup_omarchy_configs.sh \\\n'
+    printf '  %s %s\n' "$cfg" "$dat"
+    if [[ "$include_mark" == true ]]; then
+      printf '_iNote "Activating %%s" "markOmarchyTakeover"\n'
+    fi
+  } > "$gen/activate"
+  ln -sfn "$gen" "$XDG_STATE_HOME/home-manager/gcroots/current-home"
+}
+
+# Pre-marker Omarchy hosts with a clean managed tree matching current-home upgrade cleanly.
+test_omarchy_backup_accepts_verified_pre_marker_generation() {
+  mark_omarchy_takeover
+  rm "$XDG_STATE_HOME/dotfiles/omarchy-takeover-complete"
+  mkdir -p "$HOME/data/nvim/"{lazy,mason}
+  touch "$HOME/data/nvim/lazy/plugin" "$HOME/data/nvim/mason/tool"
+  cp "$HOME/seed.json" "$HOME/config/nvim/lazy-lock.json"
+  setup_legacy_generation
+
+  run_backup
+
+  local backups=("$XDG_STATE_HOME/dotfiles/omarchy-configs."*)
+  [[ ! -e "${backups[0]}" ]] || echo '  unexpected backup created for matching legacy lock' >> "$ERROR_FILE"
+  assert_symlink "$HOME/config/nvim/init.lua" /nix/store/example-home-manager-files/.config/nvim/init.lua
+  assert_file_exists "$HOME/data/nvim/lazy/plugin"
+  assert_file_exists "$HOME/data/nvim/mason/tool"
+
+  printf '{"pins":"local"}\n' > "$HOME/config/nvim/lazy-lock.json"
+  run_backup
+  backups=("$XDG_STATE_HOME/dotfiles/omarchy-configs."*)
+  assert_equals 1 "${#backups[@]}"
+  assert_equals '{"pins":"local"}' "$(<"${backups[0]}/config/nvim/lazy-lock.json")"
+  assert_file_exists "$HOME/data/nvim/lazy/plugin"
+  assert_file_exists "$HOME/data/nvim/mason/tool"
+}
+
+# Unmarked hosts are still refused if post-marker, foreign, mismatched, or dirty.
+test_omarchy_backup_refuses_unverified_unmarked_generations() {
+  mark_omarchy_takeover
+  rm "$XDG_STATE_HOME/dotfiles/omarchy-takeover-complete"
+  mkdir -p "$HOME/data/nvim/lazy"
+  touch "$HOME/data/nvim/lazy/plugin"
+
+  # Post-marker generation whose marker was deleted must be refused.
+  setup_legacy_generation /nix/store/example-home-manager-files "$HOME/config" "$HOME/data" true
+  if run_backup; then echo '  post-marker generation without marker was accepted' >> "$ERROR_FILE"; fi
+
+  # Legacy generation for different XDG homes must be refused.
+  setup_legacy_generation /nix/store/example-home-manager-files "$HOME/other-config" "$HOME/other-data" false
+  if run_backup; then echo '  legacy generation for other homes was accepted' >> "$ERROR_FILE"; fi
+
+  # Legacy generation whose home-files differs from the active symlinks must be refused.
+  setup_legacy_generation /nix/store/different-home-manager-files "$HOME/config" "$HOME/data" false
+  if run_backup; then echo '  legacy generation with mismatched store root was accepted' >> "$ERROR_FILE"; fi
+
+  # Legacy generation with leftover native files alongside managed symlinks must be refused.
+  setup_legacy_generation /nix/store/example-home-manager-files "$HOME/config" "$HOME/data" false
+  mkdir -p "$HOME/config/nvim/plugin"
+  printf 'native\n' > "$HOME/config/nvim/plugin/native.lua"
+  if run_backup; then echo '  legacy generation with extra native files was accepted' >> "$ERROR_FILE"; fi
+
+  assert_file_exists "$HOME/data/nvim/lazy/plugin"
+  assert_file_exists "$HOME/config/nvim/plugin/native.lua"
+}

@@ -29,7 +29,7 @@ backup() {
 marker="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/omarchy-takeover-complete"
 nvim_targets=(init.lua lua mason-tools.json .gitignore stylua.toml)
 
-managed_nvim_count() {
+managed_nvim_root() {
   local relative target root='' candidate count=0
   for relative in "${nvim_targets[@]}"; do
     target="$config_home/nvim/$relative"
@@ -40,7 +40,75 @@ managed_nvim_count() {
     [[ -n "$root" ]] || root="$candidate"
     [[ "$root" == "$candidate" ]] && count=$((count + 1))
   done
+  printf '%s\t%s' "$count" "$root"
+}
+
+managed_nvim_count() {
+  local count root
+  IFS=$'\t' read -r count root < <(managed_nvim_root)
   printf '%s' "$count"
+}
+
+nix_shell_arg() {
+  local value="$1"
+  if [[ "$value" =~ ^[a-zA-Z0-9,._+:@%/-]+$ ]]; then
+    printf '%s' "$value"
+  else
+    printf "'%s'" "${value//\'/\'\\\'\'}"
+  fi
+}
+
+clean_managed_nvim_dir() {
+  [[ -d "$config_home/nvim" && ! -L "$config_home/nvim" ]] || return 1
+  (
+    shopt -s nullglob dotglob
+    local entry
+    for entry in "$config_home/nvim"/*; do
+      case "${entry##*/}" in
+        init.lua|lua|mason-tools.json|.gitignore|stylua.toml|lazy-lock.json) ;;
+        *) exit 1 ;;
+      esac
+    done
+  )
+}
+
+# Recognize a completed Omarchy generation that predates the takeover marker.
+legacy_omarchy_takeover() {
+  local state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+  local current_home="$state_home/home-manager/gcroots/current-home"
+  local activate="$current_home/activate"
+  local home_files="$current_home/home-files"
+  local count root current_files escaped_config escaped_data quoted_config quoted_data
+  local expected_args quoted_args seen_backup=false seen_args=false prev_backup_cmd=false line
+  [[ -f "$activate" && -L "$home_files" ]] || return 1
+  clean_managed_nvim_dir || return 1
+  IFS=$'\t' read -r count root < <(managed_nvim_root)
+  [[ "$count" == 5 ]] || return 1
+  current_files="$(readlink "$home_files")"
+  [[ "$current_files" == /nix/store/*-home-manager-files && "$current_files" == "$root" ]] || return 1
+  escaped_config="$(nix_shell_arg "$config_home")"
+  escaped_data="$(nix_shell_arg "$data_home")"
+  quoted_config="'${config_home//\'/\'\\\'\'}'"
+  quoted_data="'${data_home//\'/\'\\\'\'}'"
+  expected_args="  ${escaped_config} ${escaped_data}"
+  quoted_args="  ${quoted_config} ${quoted_data}"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == '_iNote "Activating %s" "markOmarchyTakeover"' ]]; then
+      return 1
+    elif [[ "$line" == '_iNote "Activating %s" "backupOmarchyConfigs"' ]]; then
+      seen_backup=true
+    elif [[ "$seen_backup" == true && "$prev_backup_cmd" == true ]]; then
+      if [[ "$line" == "$expected_args" || "$line" == "$quoted_args" ]]; then
+        seen_args=true
+      fi
+      prev_backup_cmd=false
+    elif [[ "$seen_backup" == true && "$line" == *'-backup_omarchy_configs.sh \' ]]; then
+      prev_backup_cmd=true
+    else
+      prev_backup_cmd=false
+    fi
+  done < "$activate"
+  [[ "$seen_backup" == true && "$seen_args" == true ]]
 }
 
 if [[ -e "$marker" || -L "$marker" ]] && [[ ! -f "$marker" || -L "$marker" ]]; then
@@ -68,7 +136,7 @@ if [[ -f "$marker" ]]; then
 fi
 
 # A native Neovim tree is moved as a unit to prevent old plugin scripts loading.
-if [[ ! -f "$marker" ]]; then
+if [[ ! -f "$marker" ]] && ! legacy_omarchy_takeover; then
   # A managed link can belong to another profile or an interrupted takeover.
   if managed_link "$config_home/nvim"; then
     printf 'Cannot determine Omarchy takeover state; refusing to replace Neovim configs.\n' >&2
