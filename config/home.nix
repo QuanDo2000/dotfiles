@@ -564,8 +564,8 @@ in
   systemd.user.timers.google-drive-bisync = lib.mkIf (googleDriveSync && pkgs.stdenv.hostPlatform.isLinux) {
     Unit.Description = "Sync Google Drive every five minutes";
     Timer = {
-      OnBootSec = "2m";
-      OnUnitActiveSec = "5m";
+      # A calendar trigger survives late user-manager startup and failed/skipped runs.
+      OnCalendar = "*-*-* *:00/5:00";
       Persistent = true;
       Unit = "google-drive-bisync.service";
     };
