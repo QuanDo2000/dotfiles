@@ -271,7 +271,7 @@ _check_nix_config() {
     mac)
       _check_nix_eval "nix-darwin configuration mac" "$DOTFILES_DIR#darwinConfigurations.mac.config.system.build.toplevel.drvPath"
       ;;
-    arch | debian)
+    arch | debian | omarchy)
       local username
       username="$(host_config_value username 2>/dev/null || true)"
       if [[ -z "$username" ]]; then
@@ -279,9 +279,10 @@ _check_nix_config() {
         errors=$((errors + 1))
         return
       fi
-      local profile=linux
-      [[ "$platform" == arch ]] && profile=arch-server
-      _check_nix_eval "Home Manager configuration $username@$profile" "$DOTFILES_DIR#homeConfigurations.\"$username@$profile\".activationPackage.drvPath"
+      local profile flake="$DOTFILES_DIR"
+      profile="$(standalone_home_profile "$platform")"
+      [[ "$platform" != omarchy ]] || flake="path:$DOTFILES_DIR"
+      _check_nix_eval "Home Manager configuration $username@$profile" "$flake#homeConfigurations.\"$username@$profile\".activationPackage.drvPath"
       ;;
   esac
 }
@@ -300,6 +301,13 @@ function doctor {
   _check_symlink .config/git/config "$platform"
   _check_symlink .config/nvim/init.lua "$platform"
   _check_neovim_runtime
+  if [[ "$platform" == omarchy ]]; then
+    _check_symlink .config/ghostty/config "$platform"
+    _check_symlink .config/lazygit/config.yml "$platform"
+    _check_symlink .config/starship.toml "$platform"
+    _check_symlink .pi/agent/AGENTS.md "$platform"
+    _check_symlink .agents/AGENTS.md "$platform"
+  fi
   _check_symlink .local/bin/dotfile "$platform" "$DOTFILES_DIR/dotfile"
   _check_writable_file .pi/agent/settings.json
   _check_writable_file .pi/agent/mcp.json

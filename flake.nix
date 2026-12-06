@@ -15,9 +15,9 @@
       url = "github:nix-community/NixOS-WSL/main";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Immutable upstream preview URL. Evaluation and CI need no credentials.
+    # Immutable public stable release. Evaluation and builds need no credentials.
     rex-linux = {
-      url = "https://wthziax2yejsqc4k.public.blob.vercel-storage.com/public/pkgs/rex/nix/preview/0.1.0-preview.19.tar.gz";
+      url = "https://pkgs.superlogical.com/rex/nix/stable/1.0.1.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -86,7 +86,6 @@
 
       packages.x86_64-linux.obsidian-headless = linuxPkgs.obsidian-headless;
       packages.x86_64-linux.rex = rex-linux.packages.x86_64-linux.rex;
-      packages.x86_64-linux.rex-auth-python = linuxPkgs.python3;
       packages.x86_64-linux.nodejs = linuxPkgs.nodejs;
       packages.x86_64-linux.pi-agent = linuxPkgs.pi-agent;
       packages.x86_64-linux.pi-extensions = linuxPkgs.pi-extensions;
@@ -146,6 +145,12 @@
 
       homeConfigurations."${machine.username}@linux" = home-manager.lib.homeManagerConfiguration {
         pkgs = linuxPkgs;
+        modules = [ ./config/home.nix rex-linux.homeManagerModules.default ./config/rex-linux.nix ];
+      };
+
+      homeConfigurations."${machine.username}@omarchy" = home-manager.lib.homeManagerConfiguration {
+        pkgs = linuxPkgs;
+        extraSpecialArgs.omarchy = true;
         modules = [ ./config/home.nix rex-linux.homeManagerModules.default ./config/rex-linux.nix ];
       };
 

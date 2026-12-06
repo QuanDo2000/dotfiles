@@ -24,6 +24,7 @@ check_platform() {
     username="$(nix eval --raw --file "$repo_dir/config/host.nix" username)"
     run nix eval --raw "$flake#homeConfigurations.\"$username@linux\".activationPackage.drvPath"
     run nix eval --raw "$flake#homeConfigurations.\"$username@arch-server\".activationPackage.drvPath"
+    run nix eval --raw "$flake#homeConfigurations.\"$username@omarchy\".activationPackage.drvPath"
   fi
 }
 
@@ -47,13 +48,9 @@ check_deployed_role() {
       is_wsl && host="${host}-wsl"
       target="nixosConfigurations.\"$host\".config.system.build.toplevel.drvPath" ;;
     mac) target='darwinConfigurations.mac.system.drvPath' ;;
-    debian|arch)
+    debian|arch|omarchy)
       username="$(nix eval --raw --file "$repo_dir/config/host.nix" username)"
-      if [[ "$platform" == arch ]]; then
-        target="homeConfigurations.\"$username@arch-server\".activationPackage.drvPath"
-      else
-        target="homeConfigurations.\"$username@linux\".activationPackage.drvPath"
-      fi ;;
+      target="homeConfigurations.\"$username@$(standalone_home_profile "$platform")\".activationPackage.drvPath" ;;
     *) printf 'Unsupported update platform\n' >&2; return 1 ;;
   esac
   run nix eval --raw "$flake#$target"

@@ -59,6 +59,15 @@ clone -- https://github.com/QuanDo2000/dotfiles.git $DOTFILES_DIR
 setup" "$(<"$BOOTSTRAP_FIXTURE/calls")"
 }
 
+test_bootstrap_omarchy_uses_native_package_helper() {
+  printf 'ID=omarchy\nID_LIKE=arch\n' > "$OS_RELEASE"
+  ln -s "$BOOTSTRAP_FIXTURE/bin/sudo" "$BOOTSTRAP_FIXTURE/bin/omarchy"
+  run_bootstrap
+  assert_equals "pkg add git curl xz
+clone -- https://github.com/QuanDo2000/dotfiles.git $DOTFILES_DIR
+setup" "$(<"$BOOTSTRAP_FIXTURE/calls")"
+}
+
 test_bootstrap_skips_installed_prerequisites() {
   printf 'ID=debian\n' > "$OS_RELEASE"
   ln -s "$BOOTSTRAP_FIXTURE/git" "$BOOTSTRAP_FIXTURE/bin/git"

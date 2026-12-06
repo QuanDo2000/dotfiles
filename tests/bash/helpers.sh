@@ -23,7 +23,9 @@ init_test_env() {
   export FORCE=false
   TEST_TMPDIR="$(mktemp -d)"
   ORIG_HOME="$HOME"
+  ORIG_XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-}"
   export HOME="$TEST_TMPDIR/home"
+  export XDG_CONFIG_HOME="$HOME/.config"
   export DOTFILES_DIR="$HOME/dotfiles"
   mkdir -p "$HOME" "$HOME/.config" "$HOME/.local/bin"
 }
@@ -31,6 +33,11 @@ init_test_env() {
 # Restore HOME, clean up temp dir, remove uname mock.
 cleanup_test_env() {
   export HOME="$ORIG_HOME"
+  if [[ -n "$ORIG_XDG_CONFIG_HOME" ]]; then
+    export XDG_CONFIG_HOME="$ORIG_XDG_CONFIG_HOME"
+  else
+    unset XDG_CONFIG_HOME
+  fi
   unset -f uname 2>/dev/null || true
   unset __MOCK_UNAME 2>/dev/null || true
   unset __MOCK_UNAME_M 2>/dev/null || true

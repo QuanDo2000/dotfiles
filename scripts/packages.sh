@@ -14,9 +14,8 @@ function install_debian {
   info "Installing packages and programs for Debian..."
   if [[ "$DRY" == "false" ]]; then
     _install_native_bootstrap_packages debian
-    _ensure_rex_auth
-    _home_manager_switch linux
   fi
+  _home_manager_switch linux
   success "Finished install for Debian"
 }
 
@@ -63,6 +62,9 @@ function upgrade_packages {
 function upgrade_system_packages {
   info "Upgrading native system packages..."
   case "$(detect_platform)" in
+    omarchy)
+      _run_system_package_command omarchy update
+      ;;
     arch)
       _run_system_package_command sudo pacman -Syu
       ;;
@@ -118,6 +120,15 @@ function _install_native_bootstrap_packages {
           sudo pacman -S --needed --noconfirm "${ARCH_PACKAGES[@]}"
       fi
       ;;
+    omarchy)
+      if command -v git >/dev/null && command -v curl >/dev/null && command -v xz >/dev/null \
+        && [[ -x /usr/bin/zsh ]]; then
+        info "Omarchy bootstrap commands already installed"
+      else
+        _run_nix_managed_switch "Failed to install Omarchy prerequisites" \
+          omarchy pkg add git curl xz zsh
+      fi
+      ;;
     nixos|mac) ;;
   esac
 }
@@ -143,30 +154,13 @@ function _install_arch_service_state_backup {
   sudo bash "$installer" || fail "Failed to install Arch server service-state backup units"
 }
 
-function _rex_auth_python {
-  # Bootstrap Nix first, including /etc/nix, before saving its credentials.
-  _ensure_nix >&2 || return
-  if command -v python3 >/dev/null 2>&1; then
-    command -v python3
-    return
+function install_omarchy {
+  info "Installing user tools for Omarchy..."
+  if [[ "$DRY" == "false" ]]; then
+    _install_native_bootstrap_packages omarchy
   fi
-  local package
-  package="$(nix build "path:$DOTFILES_DIR#rex-auth-python" --no-link --print-out-paths)" || return
-  printf '%s/bin/python3\n' "$package"
-}
-
-function _ensure_rex_auth {
-  if [[ "$DRY" == true ]]; then
-    info "Would check Rex credentials and securely prompt if missing"
-    return
-  fi
-  local python
-  python="$(_rex_auth_python)" || fail "Cannot prepare Python for Rex token setup"
-  if sudo "$python" "$DOTFILES_DIR/scripts/rex_auth.py" --check; then
-    return
-  fi
-  info "Rex needs the package token from the signed-in Linux installation page."
-  sudo "$python" "$DOTFILES_DIR/scripts/rex_auth.py" || fail "Rex token setup failed; rerun dotfile rex-auth in a terminal"
+  DOTFILE_FLAKE_REF="path:$DOTFILES_DIR" _home_manager_switch omarchy
+  success "Finished install for Omarchy"
 }
 
 function install_arch {
@@ -174,7 +168,6 @@ function install_arch {
   if [[ "$DRY" == "false" ]]; then
     _install_native_bootstrap_packages arch
   fi
-  _ensure_rex_auth
   _home_manager_switch arch-server
   _install_arch_service_state_backup
   success "Finished install for Arch Linux"
@@ -317,10 +310,11 @@ function _refresh_managed_path {
   local dir user_name
   user_name="${USER:-$(id -un)}"
   for dir in \
+    "$HOME/.local/bin" \
     /run/current-system/sw/bin \
-    "$HOME/.nix-profile/bin" \
     "/etc/profiles/per-user/$user_name/bin" \
-    "$HOME/.local/bin"; do
+    "$HOME/.nix-profile/bin" \
+    "${XDG_STATE_HOME:-$HOME/.local/state}/nix/profile/bin"; do
     [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]] && PATH="$dir:$PATH"
   done
   export PATH
@@ -343,6 +337,7 @@ function _home_manager_switch {
     _run_nix_managed_switch "home-manager bootstrap switch failed" \
       nix run "$DOTFILES_DIR#home-manager" -- switch --flake "$target"
   fi
+  _refresh_managed_path
 }
 
 function _linux_home_manager_target {
@@ -401,10 +396,53 @@ function install_mac {
   success "Finished install for Mac"
 }
 
+# Apply account settings only after Home Manager has written the Zsh config.
+function _configure_omarchy_login {
+  local zsh_path=/usr/bin/zsh username account linger
+  if [[ "$DRY" == true ]]; then
+    info "Would enable lingering for Rex and set the Omarchy login shell to $zsh_path"
+    return 0
+  fi
+
+  username="$(id -un)" || fail "Cannot determine the Omarchy login user"
+  linger="$(loginctl show-user "$username" --property=Linger --value)" \
+    || fail "Cannot check lingering for $username"
+  if [[ "$linger" != yes ]]; then
+    loginctl enable-linger "$username" || fail "Failed to enable lingering for $username"
+  fi
+  success "Lingering enabled for $username"
+
+  account="$(getent passwd "$username")" || fail "Cannot read login shell for $username"
+  if [[ "${account##*:}" == "$zsh_path" ]]; then
+    success "Zsh is already the login shell"
+    return 0
+  fi
+
+  _set_omarchy_login_shell "$username" "$zsh_path"
+  success "Login shell changed to Zsh; log in again to use it"
+}
+
+function _set_omarchy_login_shell {
+  local username="$1" zsh_path="$2"
+  [[ -x "$zsh_path" ]] && grep -Fxq "$zsh_path" /etc/shells \
+    || fail "Omarchy needs the system Zsh installed and listed in /etc/shells"
+  if [[ -t 0 ]] && { [[ -t 2 ]] || [[ -n "${DOTFILE_UPDATE_LOG:-}" && -t 7 ]]; }; then
+    chsh -s "$zsh_path" || fail "Failed to set the login shell to Zsh"
+  else
+    local cmd=(/usr/bin/usermod --shell "$zsh_path" "$username")
+    omarchy-shell -q omarchy.polkit expect "${cmd[*]}" "Dotfiles needs permission to set Zsh as your login shell" || true
+    pkexec "${cmd[@]}" || fail "Failed to set the login shell to Zsh; rerun dotfile packages in a local terminal"
+  fi
+}
+
 function set_zsh_default {
   local platform
   platform="$(detect_platform)"
   case "$platform" in
+    omarchy)
+      _configure_omarchy_login
+      return
+      ;;
     nixos|mac)
       info "Shell is managed declaratively on $platform; skipping chsh"
       return 0
@@ -464,7 +502,6 @@ function _nixos_rebuild_switch {
 # Usage: install_nixos
 function install_nixos {
   info "Installing packages for NixOS..."
-  _ensure_rex_auth
   _nixos_rebuild_switch
   [[ "${NIXOS_WSL_RESTART_REQUIRED:-false}" == "true" ]] && return
   success "Finished install for NixOS"
@@ -515,7 +552,7 @@ function _update_packages_scope {
   fi
   platform="$(detect_platform)"
   case "$platform" in
-    nixos|debian|arch|mac) ;;
+    nixos|debian|arch|omarchy|mac) ;;
     unknown) fail "Unsupported system: $(uname) (could not detect Linux distro)" ;;
   esac
   if [[ "$platform" == arch && "$scope" != ai ]]; then
@@ -549,12 +586,15 @@ function _update_packages_scope {
   fi
   case "$platform" in
     nixos)   DOTFILE_FLAKE_REF="path:$DOTFILES_DIR" _nixos_rebuild_switch ;;
-    debian)  DOTFILE_FLAKE_REF="path:$DOTFILES_DIR" _home_manager_switch linux ;;
-    arch)    DOTFILE_FLAKE_REF="path:$DOTFILES_DIR" _home_manager_switch arch-server ;;
+    debian|arch|omarchy)
+      DOTFILE_FLAKE_REF="path:$DOTFILES_DIR" _home_manager_switch "$(standalone_home_profile "$platform")" ;;
     mac)     DOTFILE_FLAKE_REF="path:$DOTFILES_DIR" _darwin_rebuild_switch ;;
   esac
-  if [[ "$platform" == arch && "$scope" != ai ]]; then
-    _install_arch_service_state_backup
+  if [[ "$scope" != ai ]]; then
+    case "$platform" in
+      arch) _install_arch_service_state_backup ;;
+      omarchy) _configure_omarchy_login ;;
+    esac
   fi
   _update_pi_extensions
   local neovim_sync_error=
@@ -574,10 +614,13 @@ function update_packages { _update_packages_scope full; }
 function install_packages {
   _require_published_dependency_pins
   info "Installing packages..."
-  case "$(detect_platform)" in
+  local platform
+  platform="$(detect_platform)"
+  case "$platform" in
     nixos)   install_nixos ;;
     debian)  install_debian ;;
     arch)    install_arch ;;
+    omarchy) install_omarchy ;;
     mac)     install_mac ;;
     unknown) fail "Unsupported system: $(uname) (could not detect Linux distro)" ;;
   esac
