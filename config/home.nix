@@ -833,6 +833,11 @@ in
   xdg.configFile."ghostty/config" = lib.mkIf ((desktop || omarchy) && pkgs.stdenv.hostPlatform.isLinux)
     (forceSource ./unix/config/ghostty/config);
 
+  # Keep Omarchy’s explicit font choice in fonts.conf writable and higher priority.
+  xdg.configFile."fontconfig/conf.d/99-dotfiles-monospace.conf" = lib.mkIf omarchy {
+    source = ./omarchy/99-dotfiles-monospace.conf;
+  };
+
   xdg.configFile."hypr" = linuxConfig ./unix/config/hypr;
 
   xdg.configFile."waybar" = linuxConfig ./unix/config/waybar;

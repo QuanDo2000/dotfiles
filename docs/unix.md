@@ -77,6 +77,10 @@ The shared Git config enables signing; provision `~/.ssh/id_ed25519.pub` and
 its matching private key, or set a machine-specific key in `~/.gitconfig.local`.
 
 Omarchy still owns Hyprland, its shell, input methods, and desktop defaults.
+The Omarchy profile adds a Fontconfig drop-in that defaults monospace text to
+FiraCode Nerd Font. An explicit choice in `~/.config/fontconfig/fonts.conf`
+still takes precedence. Restart running apps (including the Omarchy shell) to
+pick up a new font default.
 Dotfiles does not provision server backups, Google Drive, Obsidian Sync, or Rex's
 Tailscale listener. Native upgrades use `omarchy update`, not `pacman -Syu`.
 

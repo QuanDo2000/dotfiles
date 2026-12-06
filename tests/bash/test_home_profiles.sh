@@ -118,9 +118,13 @@ test_omarchy_profile_manages_app_configs_without_taking_over_desktop_or_server_r
   _test_present "$files" ./.zshrc .local/bin/dotfile .local/bin/rex .pi/agent/AGENTS.md .agents/AGENTS.md
   assert_equals "$(_profile_file_meta omarchy .pi/agent/AGENTS.md)" \
     "$(_profile_file_meta omarchy .agents/AGENTS.md)"
-  _test_present "$xdg" ghostty/config nvim/init.lua nvim/lua tmux/tmux.conf git/config
-  _test_absent "$xdg" hypr waybar fcitx5 mimeapps.list
-  _test_present "$packages" "${common_packages[@]}" rex neovim tmux git starship lazygit
+  _test_present "$xdg" ghostty/config nvim/init.lua nvim/lua tmux/tmux.conf git/config fontconfig/conf.d/99-dotfiles-monospace.conf
+  _test_absent "$xdg" hypr waybar fcitx5 mimeapps.list fontconfig/fonts.conf
+  local profile
+  for profile in linux arch-server nixos nixos-wsl darwin; do
+    assert_line_absent "$(_profile_xdg_files "$profile")" fontconfig/conf.d/99-dotfiles-monospace.conf
+  done
+  _test_present "$packages" "${common_packages[@]}" rex neovim tmux git starship lazygit nerd-fonts-fira-code
   _test_absent "$packages" "${desktop_packages[@]}" "${personal_packages[@]}" \
     "${sync_packages[@]}" "${storage_packages[@]}"
   _test_present "$services" rex
