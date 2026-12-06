@@ -27,17 +27,23 @@ assert workflow["env"]["CI_PUSH_BEFORE"] == "${{ github.event.before }}"
 assert workflow["concurrency"]["cancel-in-progress"] is True
 jobs = workflow["jobs"]
 platforms = {"bash-linux", "bash-macos", "powershell", "nix"}
-assert set(jobs) == platforms | {"platform-plan", "required-ci"}
+assert set(jobs) == platforms | {"platform-plan", "windows-quick-start", "required-ci"}
 assert "needs" not in jobs["platform-plan"] and "if" not in jobs["platform-plan"]
 assert jobs["bash-linux"]["needs"] == "platform-plan"
 assert jobs["bash-linux"]["if"] == "${{ github.event_name == 'schedule' || needs.platform-plan.outputs.docs_only != 'true' }}"
 gate = jobs["required-ci"]
 assert gate["name"] == "Required CI" and gate["if"] == "${{ always() }}"
-assert set(gate["needs"]) == platforms | {"platform-plan"}
+assert set(gate["needs"]) == platforms | {"platform-plan", "windows-quick-start"}
 assert jobs["bash-macos"]["runs-on"] == "macos-26"
 assert jobs["powershell"]["runs-on"] == "windows-latest"
+quick_start = jobs["windows-quick-start"]
+assert quick_start["runs-on"] == "windows-latest" and "if" not in quick_start
+assert {step["shell"] for step in quick_start["steps"]
+        if step.get("run") == "./tests/powershell/check_readme_install.ps1" and "if" not in step} == {"powershell", "pwsh"}
 plan_job = jobs["platform-plan"]
 assert plan_job["runs-on"] == "ubuntu-latest"
+assert any(step.get("run") == "bash ./tests/bash/runner.sh test_readme_install.sh" and "if" not in step
+           for step in plan_job["steps"])
 for job, output in (("bash-macos", "run_macos"), ("powershell", "run_windows"), ("nix", "run_nix")):
     assert jobs[job]["needs"] == "platform-plan"
     assert jobs[job]["if"] == "${{ github.event_name == 'schedule' || needs.platform-plan.outputs." + output + " != 'false' }}"

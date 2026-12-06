@@ -4,12 +4,34 @@ See the [quick start](../README.md#windows) for installation. WinGet installs
 packages and the pinned FiraCode Nerd Font; no extra package manager is required.
 If WinGet is missing, install or update **App Installer** in the Microsoft Store.
 
-If your execution policy is `Restricted`, you can open a temporary session with
-`powershell.exe -NoProfile -ExecutionPolicy RemoteSigned` and retry the quick start.
-If `RemoteSigned` blocks the downloaded script, download and review
-[`bootstrap.ps1`](../scripts/bootstrap.ps1) separately, then run
-`Unblock-File -LiteralPath "$HOME\Downloads\bootstrap.ps1"` before running it.
-If an organization manages your execution policy, follow its script-signing rules.
+## PowerShell execution policy
+
+If PowerShell says script execution is disabled, check the active policies:
+
+```powershell
+Get-ExecutionPolicy -List
+```
+
+If `MachinePolicy` or `UserPolicy` isn't `Undefined`, follow your organization's
+script-signing rules or ask IT. The installer does not override those policies.
+
+Otherwise, if the effective policy is `Restricted`, run this in the same
+PowerShell window, then retry the quick start:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+```
+
+No admin rights are needed. The change lasts only until you close that window.
+
+If `RemoteSigned` says `bootstrap.ps1` is not digitally signed, [download the
+script](https://raw.githubusercontent.com/QuanDo2000/dotfiles/main/scripts/bootstrap.ps1)
+to Downloads and review it. Then unblock and run just that file:
+
+```powershell
+Unblock-File -LiteralPath "$HOME\Downloads\bootstrap.ps1"
+& "$HOME\Downloads\bootstrap.ps1"
+```
 
 ## Rust toolchain
 

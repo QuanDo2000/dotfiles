@@ -34,6 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+      - name: Test the README Unix installer
+        shell: bash
+        run: bash ./tests/bash/runner.sh test_readme_install.sh
       - name: Decide whether macOS and Windows are required
         id: plan
         shell: bash
@@ -118,6 +121,19 @@ jobs:
             wait "$packages_pid" || { echo "::error::macOS package builds failed"; status=1; }
           fi
           exit "$status"
+
+  # Also run on Markdown-only changes without starting the full Windows suite.
+  windows-quick-start:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test the README installer in Windows PowerShell 5.1
+        shell: powershell
+        run: ./tests/powershell/check_readme_install.ps1
+      - name: Test the README installer in PowerShell 7
+        shell: pwsh
+        run: ./tests/powershell/check_readme_install.ps1
 
   powershell:
     needs: platform-plan
@@ -287,7 +303,7 @@ jobs:
   required-ci:
     # Keep this name stable: main's required status check uses it.
     name: Required CI
-    needs: [platform-plan, bash-linux, bash-macos, powershell, nix]
+    needs: [platform-plan, bash-linux, bash-macos, windows-quick-start, powershell, nix]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -315,7 +331,7 @@ jobs:
                   if outputs.get("docs_checked") != "success":
                       print("Expected documentation validation to pass before skipping platform jobs")
                       failed = True
-          for job in ("platform-plan", "bash-linux", "bash-macos", "powershell", "nix"):
+          for job in ("platform-plan", "bash-linux", "bash-macos", "windows-quick-start", "powershell", "nix"):
               expected = "skipped" if job in skips else "success"
               actual = jobs.get(job, {}).get("result")
               print(f"{job}: {actual} (expected {expected})")

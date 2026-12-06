@@ -37,24 +37,11 @@ Requires PowerShell 5.1+ or 7 and WinGet. Close Anki and Obsidian, review [`boot
 
 The script installs Git if missing, then clones to `$HOME\Documents\Projects\dotfiles` and runs setup. Windows may prompt for elevation.
 
-#### If PowerShell says script execution is disabled
+If PowerShell still blocks the script, see [execution-policy troubleshooting](docs/windows.md#powershell-execution-policy).
 
-Run this in the same PowerShell window, then retry the install one-liner:
+### Retry after a partial install
 
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
-```
-
-No admin rights are needed. The change lasts only until you close that window.
-
-If PowerShell then says `bootstrap.ps1` is not digitally signed, [download the script](https://raw.githubusercontent.com/QuanDo2000/dotfiles/main/scripts/bootstrap.ps1) to Downloads and review it. Then unblock and run just that file:
-
-```powershell
-Unblock-File -LiteralPath "$HOME\Downloads\bootstrap.ps1"
-& "$HOME\Downloads\bootstrap.ps1"
-```
-
-If the policy change has no effect, run `Get-ExecutionPolicy -List`. If `MachinePolicy` or `UserPolicy` is set, follow your organization's script-signing rules or ask IT. See [Windows setup](docs/windows.md) for more details.
+If setup fails after the clone finishes, fix the reported problem, then go to the checkout and rerun `./dotfile` on Unix or `.\dotfile.ps1` on Windows. On fresh NixOS, rerun `bash ./dotfile packages` after reviewing the configuration. The bootstrap one-liners refuse to overwrite an existing checkout.
 
 ## Common commands
 
