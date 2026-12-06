@@ -156,6 +156,7 @@ test_doctor_error_count() {
 test_doctor_is_a_small_smoke_check() {
   mkdir -p "$DOTFILES_DIR"
   local output
+  detect_platform() { printf 'debian\n'; }
   output=$(doctor 2>&1) || true
   if [[ "$output" == *"starship"* || "$output" == *"zsh plugin"* || "$output" == *"tmux plugin"* ]]; then
     echo "  FAILED: doctor should only smoke-check core Home Manager links" >> "$ERROR_FILE"
@@ -304,6 +305,17 @@ test_doctor_rejects_nvm_shadowed_pi() {
   assert_contains "$output" "pi is shadowed by NVM"
 }
 
+test_doctor_checks_omarchy_app_config_links() {
+  detect_platform() { printf 'omarchy\n'; }
+  local output
+  output=$(doctor 2>&1) || true
+  assert_contains "$output" '.config/ghostty/config not found'
+  assert_contains "$output" '.config/lazygit/config.yml not found'
+  assert_contains "$output" '.config/starship.toml not found'
+  assert_contains "$output" '.pi/agent/AGENTS.md not found'
+  assert_contains "$output" '.agents/AGENTS.md not found'
+}
+
 test_doctor_checks_managed_runtime_health() {
   local doctor_text
   doctor_text="$(<"$REPO_DIR/scripts/doctor.sh")"
@@ -363,6 +375,7 @@ test_doctor_requires_dotfile_command_link() {
 }
 
 test_doctor_accepts_repo_dotfile_command_link() {
+  detect_platform() { printf 'debian\n'; }
   mkdir -p "$DOTFILES_DIR"
   echo "content" > "$DOTFILES_DIR/.zshrc"
   ln -s "$DOTFILES_DIR/.zshrc" "$HOME/.zshrc"

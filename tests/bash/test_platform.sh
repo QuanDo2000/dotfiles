@@ -70,6 +70,17 @@ test_upgrade_packages_without_hermes() {
   assert_equals 'native upgrade' "$output"
 }
 
+test_omarchy_detected_before_arch_and_uses_omarchy_update() {
+  source_scripts packages.sh
+  mock_uname Linux
+  local osrel="$TEST_TMPDIR/os-release" output
+  printf 'ID=omarchy\nID_LIKE=arch\n' > "$osrel"
+  assert_equals omarchy "$(OS_RELEASE="$osrel" detect_platform)"
+  output=$(DRY=true OS_RELEASE="$osrel" upgrade_system_packages 2>&1)
+  assert_contains "$output" 'Would run: omarchy update'
+  assert_not_contains "$output" pacman
+}
+
 test_upgrade_system_packages_debian_dry_run() {
   source_scripts packages.sh
   mock_uname Linux

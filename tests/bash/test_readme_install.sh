@@ -74,6 +74,13 @@ test_readme_linux_installs_curl_with_pacman() {
   assert_install_calls $'pacman -S --needed curl\ncurl\nbootstrap ran'
 }
 
+test_readme_omarchy_installs_curl_with_native_helper() {
+  ln -s "$README_INSTALL_ROOT/bin/sudo" "$README_INSTALL_ROOT/bin/omarchy"
+  ln -s "$README_INSTALL_ROOT/bin/bash" "$README_INSTALL_ROOT/bin/pacman"
+  run_readme_install
+  assert_install_calls $'pkg add curl\ncurl\nbootstrap ran'
+}
+
 test_readme_linux_cleans_up_without_running_a_failed_download() {
   ln -s "$README_INSTALL_ROOT/downloader" "$README_INSTALL_ROOT/bin/curl"
   export MOCK_DOWNLOAD_EXIT=22

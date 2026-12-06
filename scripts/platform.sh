@@ -9,7 +9,7 @@ is_wsl() {
   is_linux && { [[ -n "${WSL_DISTRO_NAME:-}" ]] || grep -qi microsoft "$kernel_release" 2>/dev/null; }
 }
 
-# Print one of: nixos, debian, arch, mac, unknown
+# Print one of: nixos, debian, arch, omarchy, mac, unknown
 detect_platform() {
   if is_mac; then
     echo "mac"
@@ -29,6 +29,10 @@ detect_platform() {
       echo "debian"
       return
     fi
+    if [[ "$ID" == omarchy ]]; then
+      echo "omarchy"
+      return
+    fi
     if [[ "${ID:-}" == "arch" || "${ID_LIKE:-}" == *arch* ]]; then
       echo "arch"
       return
@@ -39,7 +43,17 @@ detect_platform() {
 
 is_home_manager_platform() {
   case "${1:-$(detect_platform)}" in
-    arch|debian|nixos|mac) return 0 ;;
+    arch|debian|omarchy|nixos|mac) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Standalone Linux activation targets, shared by setup, update and diagnostics.
+standalone_home_profile() {
+  case "$1" in
+    debian) echo linux ;;
+    arch) echo arch-server ;;
+    omarchy) echo omarchy ;;
     *) return 1 ;;
   esac
 }

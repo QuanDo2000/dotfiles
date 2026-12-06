@@ -2,18 +2,20 @@
 
 Start with the [installation instructions](../README.md#install). Run the
 bootstrap as your normal user, not with `sudo`; it elevates package-manager
-commands only. If Arch package installation fails because its databases are
-stale, update the system normally (`sudo pacman -Syu`) before retrying.
+commands only. If package installation fails because its databases are stale,
+update the system normally (`sudo pacman -Syu` on Arch, `omarchy update` on
+Omarchy) before retrying.
 Run commands from the checkout until Home Manager puts `dotfile` on your PATH.
 
 ## Nix and Home Manager bootstrap
 
-Arch and Debian use the native package manager for bootstrap packages, then the
+Arch, Debian, and Omarchy use the native package manager for bootstrap packages, then the
 pinned flake for Home Manager user tools and configuration. Use the first-time
 setup command above; `dotfile` defaults to `all`.
 
 Generic Linux and Debian use `${username}@linux`; Arch uses
-`${username}@arch-server`. `username` comes from `config/host.nix`.
+`${username}@arch-server`; Omarchy uses `${username}@omarchy`. `username`
+comes from `config/host.nix`.
 `dotfile packages` installs upstream Nix only if no Nix client is found after
 loading existing profiles. It uses an existing `home-manager` when available,
 and falls back to the pinned `~/dotfiles#home-manager` app for bootstrap.
@@ -31,6 +33,52 @@ version or installing anything. The bootstrap reads those pins without Nix,
 Python, or jq. Full dependency updates use the same pin maintenance.
 Review hash changes before committing; change the version only as a deliberate,
 reviewed release update.
+
+## Omarchy
+
+On an existing Omarchy installation, run `./dotfile packages` from the checkout
+as your regular user. Setup selects the Omarchy profile via `/etc/os-release`;
+it does not install Omarchy itself. `./dotfile --dry symlinks` previews the
+Home Manager target without applying it.
+
+The profile adds shared CLI and AI tooling, a Zsh configuration, and Rex's
+personal Linux server. Full setup (`dotfile` or `dotfile packages`) and full
+`dotfile update` also enable lingering so Rex survives logout, and set the
+account's login shell to `/usr/bin/zsh`. If your shell needs changing, you may
+be prompted to authenticate. Log out and back in to use the new default shell.
+`dotfile symlinks` and `dotfile update ai` leave account settings unchanged.
+
+Dotfiles manages Ghostty's config (using Omarchy's installed binary), Neovim
+and its pinned plugins, Git, lazygit, tmux, Starship, SSH, and Pi settings.
+Both Pi's `~/.pi/agent/AGENTS.md` and Omarchy's shared `~/.agents/AGENTS.md`
+use the repo's [`config/shared/ai/AGENTS.md`](../config/shared/ai/AGENTS.md).
+Edit that tracked file rather than the read-only managed links. On first
+takeover, activation backs up the selected native configs and the old
+Neovim plugin and Mason directories under
+`${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/omarchy-configs.*`. It also
+backs up a divergent Neovim lockfile before reseeding it on later activations.
+A completion marker records the config and data homes after linking and lock
+seeding. If the marker is absent, stale, or the managed Neovim tree is no
+longer recognizable, activation refuses ambiguous state before moving files.
+
+For an unmarked or partially linked installation, inspect the five Neovim
+links and their targets, the current config and data homes, and existing
+`omarchy-configs.*` backups. Establish whether the Omarchy handoff completed
+before choosing recovery. If its history is unclear, decide whether to keep the
+current tree or begin a fresh takeover after preserving the entire config and
+data directories. Do not create a completion marker or remove links merely to
+bypass the refusal; seek help if the correct disposition is uncertain.
+
+The backup does not cover an existing custom Pi `codex-status` extension or
+`~/.local/bin/dotfile`; Home Manager can replace those paths.
+Omarchy's app refresh can replace managed app config links; rerun
+`dotfile packages` to restore them.
+The shared Git config enables signing; provision `~/.ssh/id_ed25519.pub` and
+its matching private key, or set a machine-specific key in `~/.gitconfig.local`.
+
+Omarchy still owns Hyprland, its shell, input methods, and desktop defaults.
+Dotfiles does not provision server backups, Google Drive, Obsidian Sync, or Rex's
+Tailscale listener. Native upgrades use `omarchy update`, not `pacman -Syu`.
 
 ## NixOS and WSL profiles
 
@@ -62,7 +110,7 @@ disabled. Linux desktop configuration is profile-gated, not merely OS-gated.
 Arch server setup and full updates install the tracked service-state backup from
 `config/arch-server/service-state-backup/` into `/usr/local/sbin` and
 `/etc/systemd/system`, validate its live preflight, and enable its daily timer.
-Generic Linux, NixOS, macOS, and AI-only updates do not install these root-owned
+Generic Linux, Omarchy, NixOS, macOS, and AI-only updates do not install these root-owned
 units.
 
 `obsidian-headless` and `obsidian-sync` run on NixOS and Arch server. Obsidian GUI
@@ -78,9 +126,12 @@ stay out of the repo.
 Home Manager generates `~/.zshrc` from `config/unix/.zshrc.base`.
 
 Home Manager owns the `lazy.nvim` bootstrap package, and tracked
-`lazy-lock.json` pins raw Neovim plugin state. Neovim uses Snacks pickers on all
-platforms; `dotfile packages` and `dotfile update` restore the locked plugin set.
-Failures are reported after the package operation.
+`lazy-lock.json` pins raw Neovim plugin state. `dotfile packages` and
+`dotfile update` restore the locked plugin set on managed profiles and report
+failures after the package operation. On Omarchy, the first activation backs up
+the native Neovim configuration and plugin and Mason directories. Activation
+seeds the tracked lockfile; `dotfile packages` and full `dotfile update` restore
+plugins and tools, while `dotfile symlinks` only switches the configuration.
 
 ## Rex and Touch ID on macOS
 
@@ -115,7 +166,7 @@ authentication remains available. To test from a local terminal, run `sudo -k`
 
 All currently declared Linux profiles install the Rex CLI and a personal
 `rex.service` through the upstream Home Manager module: generic Linux/Debian,
-Arch server, NixOS, and NixOS-WSL (currently x86-64). Only Arch also enables
+Arch server, Omarchy, NixOS, and NixOS-WSL (currently x86-64). Only Arch server enables
 owner-only built-in Tailscale HTTPS for the Windows GUI; other Linux profiles
 stay Unix-socket-only. Mac → Arch still uses native OpenSSH over system Tailscale.
 No anonymous listener is enabled. macOS and Linux
@@ -137,22 +188,11 @@ populate the GUI. Do not also connect the older Tailscale GUI app. See the
 [Rex remote-access notes](../config/rex/README.md) for Windows ↔ Arch private HTTPS,
 Mac GUI SSH, and session-safe listener changes.
 
-`dotfile` / `dotfile packages` checks for the package credential during Linux setup
-and securely prompts when it is missing. Retrieve the token by signing into the
-[Rex Linux installation page](https://www.superlogical.com/rex/docs/linux/installation).
-To configure it separately, run `dotfile rex-auth`. Input is hidden, validated
-with HTTPS, and atomically saved in root-owned `/etc/nix/netrc` (`0600`), outside
-Git and the Nix store. Redirects never receive the token. Existing unrelated
-credentials are preserved; use `sudoedit /etc/nix/netrc` for token rotation.
-If Python is absent, setup builds the pinned Nix Python just for this helper.
-This credential flow supports Lix/upstream Nix, not Determinate Nix's separate
-credential-merging configuration.
-
-The immutable upstream flake URL in `flake.nix` is the public storage destination
-returned by the authenticated package endpoint; `flake.lock` pins its NAR hash.
-This avoids requiring user-readable credentials for flake evaluation on Lix or
-CI. The binary is likewise fetched from upstream's public, hash-pinned archive.
-The macOS app and its existing release updater are unchanged.
+Linux Rex is installed from its [public stable Nix release](https://www.superlogical.com/rex/docs/linux/installation#nix-and-nixos).
+No package token or `rex-auth` step is needed. Dotfiles leaves `/etc/nix/netrc`
+untouched; if desired, remove only the legacy Rex credential from that file
+and keep any unrelated entries. The versioned upstream flake URL in `flake.nix`
+is pinned by `flake.lock`, and the upstream flake pins the binary archive hash.
 
 After activation:
 
@@ -163,13 +203,14 @@ systemctl --user status rex
 journalctl --user -u rex
 ```
 
-For persistence across logout, `loginctl enable-linger` is required (already
-enabled on the current Arch server). No running tmux sessions are migrated.
+For persistence across logout, `loginctl enable-linger` is required. Dotfiles
+sets it automatically on Omarchy; it is already enabled on the current Arch
+server. No running tmux sessions are migrated.
 
-**debt:** Linux Rex remains on a reviewed preview rather than following the
-channel automatically. Add an authenticated Linux pin updater when routine
-channel updates are wanted; resolve the new immutable upstream storage URL and
-update only `rex-linux` in `flake.lock`. `dotfile update` preserves this pin.
+`dotfile update` preserves the reviewed Linux Rex release. To upgrade it,
+change the versioned stable URL in `flake.nix`, then run `nix flake update rex-linux`.
+A running Rex server keeps its old version until restarted; wait until its
+sessions can be closed before restarting `rex.service`.
 
 ## Arch server: activate existing pins
 
@@ -228,10 +269,11 @@ can still outlast the credential cache.
 
 ## System upgrades and config activation
 
-`dotfile upgrade` runs `sudo pacman -Syu` on Arch, `sudo apt-get update` plus
-`sudo apt-get upgrade -y` on Debian, or `brew update` plus `brew upgrade --greedy` on
-macOS. NixOS remains declarative; use `dotfile update` there.
-`dotfile symlinks` on Debian/Arch runs the role-specific Home Manager switch from
+`dotfile upgrade` runs `sudo pacman -Syu` on Arch, `omarchy update` on Omarchy,
+`sudo apt-get update` plus `sudo apt-get upgrade -y` on Debian, or `brew update`
+plus `brew upgrade --greedy` on macOS. NixOS remains declarative; use `dotfile
+update` there.
+`dotfile symlinks` on Debian, Arch, and Omarchy runs the role-specific Home Manager switch from
 this checkout, without pulling or installing native prerequisites. It can also
 change user packages and services; preview with `dotfile -d symlinks`. NixOS and
 macOS use system-managed activation, so this command refuses those platforms.

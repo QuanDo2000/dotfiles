@@ -2,6 +2,7 @@ args@{ config, pkgs, lib, osConfig ? null, ... }:
 
 let
   desktop = args.desktop or false;
+  omarchy = args.omarchy or false;
   personalApps = args.personalApps or false;
   obsidianSync = args.obsidianSync or false;
   googleDriveSync = args.googleDriveSync or false;
@@ -26,7 +27,10 @@ let
   aiInstructions = builtins.listToAttrs (lib.concatMap
     (entry: let
       source = ./shared/ai + "/${aiRelative entry.source}";
-    in lib.optional (builtins.pathExists source) (lib.nameValuePair (aiRelative entry.target) { inherit source; }))
+    in lib.optional (builtins.pathExists source) (lib.nameValuePair (aiRelative entry.target) {
+      inherit source;
+      force = omarchy && entry.target == ".pi/agent/AGENTS.md";
+    }))
     aiManifest.instructions);
   aiSkills = lib.mergeAttrsList (map
     (entry: skillFiles (./shared/ai + "/${aiRelative entry.source}") (aiRelative entry.target))
@@ -48,6 +52,7 @@ let
     STARSHIP_CACHE="$TMPDIR" ${lib.getExe config.programs.starship.package} init zsh --print-full-init > "$out"
   '';
   linuxConfig = source: lib.mkIf (desktop && pkgs.stdenv.hostPlatform.isLinux) (forceSource source);
+  nvimLockTarget = "${config.xdg.configHome}/nvim/lazy-lock.json";
   rexThemeSetup = pkgs.writeShellScript "rex-theme-setup" ''
     exec ${pkgs.python3}/bin/python3 ${../scripts/rex_theme.py} \
       --rex ${pkgs.rex}/bin/rex \
@@ -219,6 +224,13 @@ in
   home.file = (lib.optionalAttrs (personalApps && pkgs.stdenv.hostPlatform.isLinux) obsidianFiles)
     // aiInstructions
     // aiSkills
+    // lib.optionalAttrs omarchy {
+      ".agents/AGENTS.md" = forceSource ./shared/ai/AGENTS.md;
+      "${config.programs.starship.configPath}".force = lib.mkForce true;
+      "${config.xdg.configHome}/git/config".force = lib.mkForce true;
+      "${config.xdg.configHome}/lazygit/config.yml".force = true;
+      "${config.xdg.configHome}/tmux/tmux.conf".force = lib.mkForce true;
+    }
     // {
     ".config/dotfiles/profile" = profileFile;
     # Preserve replacement when Home Manager forwards the XDG file's default force = false.
@@ -459,7 +471,11 @@ in
     settings = builtins.fromTOML (builtins.readFile ./shared/config/jj/config.toml);
   };
 
-  programs.lazygit.enable = true;
+  programs.lazygit = {
+    enable = true;
+    # Omarchy's previous config was empty. Start with normal Git signing behavior.
+    settings = lib.optionalAttrs omarchy { git.overrideGpg = false; };
+  };
 
   programs.ripgrep.enable = true;
 
@@ -761,21 +777,26 @@ in
     done
   '';
 
-  home.activation.seedLazyLock = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    managed_file_current() {
-      [ -f "$2" ] && [ ! -L "$2" ] &&
-        [ "$("${pkgs.coreutils}/bin/stat" -c %a "$2")" = 600 ] &&
-        "${pkgs.diffutils}/bin/cmp" -s "$1" "$2"
-    }
+  # These links are force-enabled for the initial takeover. Save the existing
+  # native configs after collision checks but before any managed links change.
+  home.activation.backupOmarchyConfigs = lib.mkIf omarchy
+    (lib.hm.dag.entryBetween [ "linkGeneration" "seedLazyLock" ] [ "writeBoundary" ] ''
+      run ${pkgs.bash}/bin/bash ${../scripts/backup_omarchy_configs.sh} \
+        ${lib.escapeShellArg config.xdg.configHome} ${lib.escapeShellArg config.xdg.dataHome} \
+        ${lib.escapeShellArg "${./shared/config/nvim/lazy-lock.json}"}
+    '');
 
-    target="$HOME/.config/nvim/lazy-lock.json"
-    if ! managed_file_current "${./shared/config/nvim/lazy-lock.json}" "$target"; then
-      mkdir -p "$(dirname "$target")"
-      tmp="$(mktemp "$target.tmp.XXXXXX")"
-      cp "${./shared/config/nvim/lazy-lock.json}" "$tmp"
-      chmod 600 "$tmp"
-      mv "$tmp" "$target"
-    fi
+  home.activation.markOmarchyTakeover = lib.mkIf omarchy
+    (lib.hm.dag.entryAfter [ "linkGeneration" "seedLazyLock" ] ''
+      run ${pkgs.bash}/bin/bash ${../scripts/backup_omarchy_configs.sh} \
+        ${lib.escapeShellArg config.xdg.configHome} ${lib.escapeShellArg config.xdg.dataHome} \
+        ${lib.escapeShellArg "${./shared/config/nvim/lazy-lock.json}"} --mark
+    '');
+
+  home.activation.seedLazyLock = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    run ${pkgs.bash}/bin/bash ${../scripts/seed_nvim_lock.sh} \
+      ${lib.escapeShellArg "${./shared/config/nvim/lazy-lock.json}"} ${lib.escapeShellArg nvimLockTarget} \
+      ${pkgs.coreutils}/bin/stat ${pkgs.diffutils}/bin/cmp
   '';
 
   xdg.configFile."nvim/init.lua".force = true;
@@ -809,7 +830,8 @@ in
     '' else ./rex/init.lua;
   xdg.configFile."rex/Catppuccin Macchiato.conf".source = ./rex + "/Catppuccin Macchiato.conf";
 
-  xdg.configFile."ghostty/config" = lib.mkIf (desktop && pkgs.stdenv.hostPlatform.isLinux) (forceSource ./unix/config/ghostty/config);
+  xdg.configFile."ghostty/config" = lib.mkIf ((desktop || omarchy) && pkgs.stdenv.hostPlatform.isLinux)
+    (forceSource ./unix/config/ghostty/config);
 
   xdg.configFile."hypr" = linuxConfig ./unix/config/hypr;
 

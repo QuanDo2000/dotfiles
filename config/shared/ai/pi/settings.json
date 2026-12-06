@@ -4,7 +4,9 @@
   "defaultProjectTrust": "ask",
   "defaultProvider": "openai-codex",
   "defaultThinkingLevel": "medium",
-  "defaultTools": ["+codemode"],
+  "defaultTools": [
+    "+codemode"
+  ],
   "enableInstallTelemetry": false,
   "enabledModels": [
     "openai-codex/gpt-6.1-terra",
@@ -28,5 +30,6 @@
   "theme": "dark",
   "extensionChangelogVersions": {
     "{\"source\":\"./locked-extensions/releases/@PI_EXTENSIONS_RELEASE@/node_modules/pi-web-access\",\"scope\":\"user\"}": "0.48.0"
-  }
+  },
+  "quietStartup": true
 }

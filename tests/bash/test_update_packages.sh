@@ -81,6 +81,34 @@ test_update_packages_refreshes_and_validates_all_pins_before_activation() {
     _sync_neovim _publish_dependency_update
 }
 
+test_omarchy_update_routes_both_scopes_without_server_steps() {
+  DRY=true
+  detect_platform() { printf 'omarchy\n'; }
+  _refresh_all_dependency_set() { :; }
+  _refresh_ai_dependency_set() { :; }
+  _validate_dependency_update() { :; }
+  _approve_dependency_update() { :; }
+  _preflight_arch_service_state_backup() { fail 'unexpected Arch preflight'; }
+  _install_arch_service_state_backup() { fail 'unexpected Arch backup installer'; }
+  _sync_neovim() { printf 'sync-neovim\n'; }
+  _publish_dependency_update() { :; }
+  _finish_dependency_update() { :; }
+
+  local updater output
+  for updater in update_packages update_ai; do
+    output=$("$updater")
+    assert_contains "$output" "home-manager switch --flake path:$DOTFILES_DIR#testuser@omarchy"
+    assert_not_contains "$output" 'arch-server'
+    if [[ "$updater" == update_packages ]]; then
+      assert_contains "$output" 'Would enable lingering for Rex and set the Omarchy login shell to /usr/bin/zsh'
+      assert_contains "$output" sync-neovim
+    else
+      assert_not_contains "$output" 'Would enable lingering'
+      assert_not_contains "$output" sync-neovim
+    fi
+  done
+}
+
 test_update_packages_stops_on_missing_or_expired_privilege_before_activation() {
   DRY=false
   mock_uname Linux

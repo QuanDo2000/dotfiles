@@ -25,12 +25,18 @@ case "$(uname -s)" in
           sudo apt-get install -y git curl xz-utils
         fi
         ;;
+      ' omarchy '*)
+        if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v xz >/dev/null; then
+          command -v omarchy >/dev/null || fail 'Omarchy CLI not found on PATH.'
+          omarchy pkg add git curl xz
+        fi
+        ;;
       *' arch '*)
         if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v xz >/dev/null; then
           sudo pacman -S --needed git curl xz
         fi
         ;;
-      *) fail 'Unsupported Linux distribution; this bootstrap supports Debian and Arch families.' ;;
+      *) fail 'Unsupported Linux distribution; this bootstrap supports Debian, Arch, and Omarchy.' ;;
     esac
     ;;
   Darwin)

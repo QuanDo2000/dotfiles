@@ -26,7 +26,7 @@ _profile_fixture() {
   for group in home nixos nixos-wsl darwin; do
     case "$group" in
       home)
-        projection='{ profiles = { inherit (data.profiles) linux arch-server; }; inherit (data) storageGuard; packageSources.linux = data.packageSources.linux; __schema = { root = builtins.attrNames data; profiles = builtins.attrNames data.profiles; sources = builtins.attrNames data.packageSources; }; }'
+        projection='{ profiles = { inherit (data.profiles) linux arch-server omarchy; }; inherit (data) storageGuard; packageSources.linux = data.packageSources.linux; __schema = { root = builtins.attrNames data; profiles = builtins.attrNames data.profiles; sources = builtins.attrNames data.packageSources; }; }'
         ;;
       nixos) projection='{ profiles.nixos = data.profiles.nixos; inherit (data) nixosWrappers homePackageContracts; }' ;;
       nixos-wsl) projection='{ profiles.nixos-wsl = data.profiles.nixos-wsl; }' ;;
@@ -43,11 +43,11 @@ _profile_fixture() {
     .__schema as $schema | del(.__schema) |
     if (keys == $schema.root and (.profiles | keys? // []) == $schema.profiles and
         (.packageSources | keys? // []) == $schema.sources and
-        (.profiles | keys? // []) == ["arch-server", "darwin", "linux", "nixos", "nixos-wsl"] and
+        (.profiles | keys? // []) == ["arch-server", "darwin", "linux", "nixos", "nixos-wsl", "omarchy"] and
         (.packageSources | keys? // []) == ["darwin", "linux"] and
         has("storageGuard") and has("nixosWrappers")) then . else null end' \
     "$PROFILE_CACHE/pending/home.json" "$PROFILE_CACHE/pending/nixos.json" "$PROFILE_CACHE/pending/nixos-wsl.json" "$PROFILE_CACHE/pending/darwin.json" > "$PROFILE_CACHE/pending/fixture.json" || return
-  for profile in linux arch-server nixos nixos-wsl darwin; do
+  for profile in linux arch-server nixos nixos-wsl darwin omarchy; do
     jq -e --arg profile "$profile" '.profiles[$profile]' "$PROFILE_CACHE/pending/fixture.json" > "$PROFILE_CACHE/pending/$profile.json" || return
   done
   # Publish only after every profile and extra observation evaluated successfully.
@@ -107,6 +107,27 @@ test_profile_packages_and_services_are_composed_by_role() {
   _test_absent_array "$arch_packages" gcc-wrapper "${desktop_packages[@]}" "${personal_packages[@]}"
   _test_absent "$generic_service_names" "${arch_services[@]}" "${desktop_services[@]}"
   _test_present "$arch_service_names" "${arch_services[@]}"; _test_absent "$arch_service_names" "${desktop_services[@]}"
+}
+
+test_omarchy_profile_manages_app_configs_without_taking_over_desktop_or_server_role() {
+  local files packages services xdg
+  files=$(_profile_files omarchy)
+  packages=$(_profile_packages omarchy)
+  services=$(_profile_services omarchy)
+  xdg=$(_profile_xdg_files omarchy)
+  _test_present "$files" ./.zshrc .local/bin/dotfile .local/bin/rex .pi/agent/AGENTS.md .agents/AGENTS.md
+  assert_equals "$(_profile_file_meta omarchy .pi/agent/AGENTS.md)" \
+    "$(_profile_file_meta omarchy .agents/AGENTS.md)"
+  _test_present "$xdg" ghostty/config nvim/init.lua nvim/lua tmux/tmux.conf git/config
+  _test_absent "$xdg" hypr waybar fcitx5 mimeapps.list
+  _test_present "$packages" "${common_packages[@]}" rex neovim tmux git starship lazygit
+  _test_absent "$packages" "${desktop_packages[@]}" "${personal_packages[@]}" \
+    "${sync_packages[@]}" "${storage_packages[@]}"
+  _test_present "$services" rex
+  _test_absent "$services" "${arch_services[@]}" "${desktop_services[@]}"
+  _test_absent "$(_profile_timers omarchy)" "${arch_timers[@]}"
+  assert_contains "$(_profile_activation omarchy seedLazyLock)" lazy-lock.json
+  assert_contains "$(_profile_activation omarchy backupOmarchyConfigs)" backup_omarchy_configs.sh
 }
 
 test_nixos_and_darwin_packages_and_services_are_composed_by_role() {

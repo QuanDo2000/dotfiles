@@ -132,25 +132,41 @@ test_debian_bootstrap_skips_apt_when_packages_are_installed() {
   unset -f dpkg-query sudo
 }
 
-test_rex_token_storage_and_redirect_safety() {
-  python3 "$REPO_DIR/tests/python/test_rex_auth.py"
+test_omarchy_install_applies_login_settings_after_activation() {
+  DRY=false
+  local calls="$TEST_TMPDIR/omarchy-install.log"
+  detect_platform() { printf 'omarchy\n'; }
+  _install_native_bootstrap_packages() { printf 'bootstrap:%s\n' "$*" >> "$calls"; }
+  _home_manager_switch() { printf 'activate:%s\n' "$*" >> "$calls"; }
+  _configure_omarchy_login() { printf 'configure-login\n' >> "$calls"; }
+  _install_arch_service_state_backup() { fail 'server backup must not run'; }
+  _sync_neovim() { printf 'sync-neovim\n' >> "$calls"; }
+  sudo() { fail 'setup must not probe Rex credentials or invoke server installers'; }
+
+  install_packages
+  assert_equals $'bootstrap:omarchy\nactivate:omarchy\nconfigure-login\nsync-neovim' "$(<"$calls")"
 }
 
-test_rex_setup_prompts_only_when_credential_missing() {
+test_omarchy_account_settings_are_idempotent_and_use_passwd_not_shell_env() {
   DRY=false
-  local calls="$TEST_TMPDIR/rex-auth.log"
-  sudo() {
-    printf '%s\n' "$*" >> "$calls"
-    [[ "$*" != *--check ]]
+  local calls="$TEST_TMPDIR/omarchy-login.log" mock_linger=no login_shell=/usr/bin/bash
+  id() { printf 'testuser\n'; }
+  loginctl() {
+    case "$*" in
+      'show-user testuser --property=Linger --value') printf '%s\n' "$mock_linger" ;;
+      'enable-linger testuser') printf '%s\n' "$*" >> "$calls"; mock_linger=yes ;;
+      *) fail "unexpected loginctl arguments: $*" ;;
+    esac
   }
-  _ensure_rex_auth >/dev/null
-  assert_contains "$(<"$calls")" 'rex_auth.py --check'
-  assert_equals 2 "$(wc -l < "$calls" | tr -d ' ')"
-  : > "$calls"
-  sudo() { printf '%s\n' "$*" >> "$calls"; }
-  _ensure_rex_auth >/dev/null
-  assert_equals 1 "$(wc -l < "$calls" | tr -d ' ')"
-  unset -f sudo
+  getent() { printf 'testuser:x:1000:1000::/home/testuser:%s\n' "$login_shell"; }
+  _set_omarchy_login_shell() {
+    printf 'shell:%s:%s\n' "$1" "$2" >> "$calls"
+    login_shell="$2"
+  }
+
+  SHELL=/usr/bin/zsh _configure_omarchy_login
+  SHELL=/usr/bin/bash _configure_omarchy_login
+  assert_equals $'enable-linger testuser\nshell:testuser:/usr/bin/zsh' "$(<"$calls")"
 }
 
 test_install_arch_bootstraps_nix_and_switches_home_manager() {

@@ -16,10 +16,9 @@ Commands:
               Install native prerequisites and activate current profile
               Update only AI tools and configs with 'update ai'
   packages    Install system packages only
-  symlinks    Activate Home Manager config on Debian/Arch (also applies other user settings)
+  symlinks    Activate Home Manager config on Debian, Arch, or Omarchy
   upgrade     Upgrade native system packages and Hermes if installed
   obsidian    Bootstrap Obsidian Sync login and vault setup
-  rex-auth    Securely prompt for and validate the Rex package token (Linux)
   pi-auth     Set up missing Pi Codex subscription and OpenRouter logins
   nix-installer
               Update pinned Nix installer checksums
@@ -121,6 +120,10 @@ function update_repo {
 function _ensure_update_environment {
   [[ "$DRY" == "false" ]] || return 0
   if [[ "${DOTFILE_UPDATE_ENV:-}" != true ]]; then
+    if ! command -v nix >/dev/null 2>&1; then
+      _load_nix_profile
+      command -v nix >/dev/null 2>&1 || fail "Nix is required; run dotfile packages to install prerequisites"
+    fi
     DOTFILE_UPDATE_ENV=true nix develop -L "path:$DOTFILES_DIR" -c \
       bash "$DOTFILES_DIR/dotfile" "${ORIGINAL_ARGS[@]}"
     exit 0
@@ -223,17 +226,6 @@ function setup_pi_auth {
   nix develop "path:$DOTFILES_DIR" -c python3 "$SCRIPTS_DIR/pi_auth.py"
 }
 
-function setup_rex_auth {
-  is_linux || fail "Rex package token setup is supported on Linux only"
-  if [[ "$DRY" == true ]]; then
-    info "Would securely prompt for and validate the Rex token, then save root-only /etc/nix/netrc"
-    return
-  fi
-  local python
-  python="$(_rex_auth_python)" || fail "Cannot prepare Python for Rex token setup"
-  sudo "$python" "$SCRIPTS_DIR/rex_auth.py" || fail "Rex token setup failed"
-}
-
 # Run command
 case "${1:-all}" in
 all)
@@ -273,18 +265,15 @@ symlinks)
   [[ "$DRY" == true ]] || _require_published_dependency_pins
   platform="$(detect_platform)"
   case "$platform" in
-    debian|arch)
+    debian|arch|omarchy)
       if [[ "$DRY" == "false" ]]; then
         _load_nix_profile
         command -v nix >/dev/null 2>&1 || fail "Nix is required; run dotfile packages to install prerequisites"
       fi
+      DOTFILE_FLAKE_REF="path:$DOTFILES_DIR" _home_manager_switch "$(standalone_home_profile "$platform")"
       ;;
-  esac
-  case "$platform" in
-    debian) DOTFILE_FLAKE_REF="path:$DOTFILES_DIR" _home_manager_switch linux ;;
-    arch)   DOTFILE_FLAKE_REF="path:$DOTFILES_DIR" _home_manager_switch arch-server ;;
-    nixos)  fail "NixOS links are managed by nixos-rebuild; use the normal setup flow" ;;
-    *)      fail "Standalone symlinks is supported only on Debian/Arch; use the normal setup flow" ;;
+    nixos) fail "NixOS links are managed by nixos-rebuild; use the normal setup flow" ;;
+    *) fail "Standalone symlinks is supported only on Debian, Arch, and Omarchy; use the normal setup flow" ;;
   esac
   ;;
 upgrade)
@@ -294,10 +283,6 @@ upgrade)
 obsidian)
   [[ $# -eq 1 ]] || fail "Unexpected obsidian argument: ${2:-}"
   setup_obsidian
-  ;;
-rex-auth)
-  [[ $# -eq 1 ]] || fail "Unexpected rex-auth argument: ${2:-}"
-  setup_rex_auth
   ;;
 pi-auth)
   [[ $# -eq 1 ]] || fail "Unexpected pi-auth argument: ${2:-}"

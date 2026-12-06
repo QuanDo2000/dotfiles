@@ -154,6 +154,16 @@ test_symlinks_command_dry_run_selects_debian_profile() {
   assert_contains "$output" '@linux'
 }
 
+test_symlinks_command_dry_run_selects_omarchy_profile() {
+  mock_uname Linux
+  local osrel="$TEST_HOME/os-release" output
+  printf 'ID=omarchy\nID_LIKE=arch\n' > "$osrel"
+  output=$(OS_RELEASE="$osrel" bash "$DOTFILE_CMD" --dry symlinks 2>&1)
+  assert_contains "$output" 'home-manager switch --flake'
+  assert_contains "$output" '@omarchy'
+  assert_not_contains "$output" '@arch-server'
+}
+
 test_symlinks_command_rejects_nixos_without_system_rebuild() {
   mock_uname Linux
   local osrel="$TEST_HOME/os-release"
@@ -260,12 +270,15 @@ test_doctor_fast_skips_nix_eval() {
 test_dry_run_default_command() {
   # Unix installer does not target Windows (Windows has its own PowerShell setup).
   is_windows_bash && return 0
+  mock_uname Linux
+  local osrel="$TEST_HOME/os-release"
+  printf 'ID=debian\n' > "$osrel"
   link_core_dotfiles
   with_nix_agent_tools
 
   local output exit_code
   set +e
-  output=$(bash "$DOTFILE_CMD" --dry 2>&1)
+  output=$(OS_RELEASE="$osrel" bash "$DOTFILE_CMD" --dry 2>&1)
   exit_code=$?
   set -e
 
@@ -299,11 +312,14 @@ test_all_does_not_run_obsidian_bootstrap() {
 
 test_dry_run_update_command() {
   is_windows_bash && return 0
+  mock_uname Linux
+  local osrel="$TEST_HOME/os-release"
+  printf 'ID=debian\n' > "$osrel"
   link_core_dotfiles
   with_nix_agent_tools
 
   local output
-  output=$(bash "$DOTFILE_CMD" --dry update 2>&1)
+  output=$(OS_RELEASE="$osrel" bash "$DOTFILE_CMD" --dry update 2>&1)
   assert_checked_flow "$output" true
   assert_contains "$output" "Updating packages"
   for dependency in "Obsidian Headless" "Pi extension closure" "WebCord" "Anki Zoom" "FiraCode Nerd Font" "Neovim plugins"; do
@@ -365,6 +381,8 @@ test_dry_run_obsidian_headless_command_updates_release_pin_only() {
 
 test_update_reexecutes_after_pull_with_original_flags() {
   local root="$TEST_HOME/reexec" bin="$TEST_HOME/bin" calls="$TEST_HOME/calls"
+  local XDG_STATE_HOME="$HOME/.local/state"
+  export XDG_STATE_HOME
   mkdir -p "$root/scripts" "$bin"
   cp "$DOTFILE_CMD" "$root/dotfile"
   chmod +x "$root/dotfile"

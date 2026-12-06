@@ -6,13 +6,13 @@ Personal machine setup and configuration for Linux, macOS, and Windows.
 
 ### Linux and macOS
 
-Review [`bootstrap.sh`](scripts/bootstrap.sh), then paste this into Bash or Zsh as your normal user. It uses `curl` or `wget`; if neither is available on Debian/Ubuntu or Arch, it installs `curl` with `sudo` first.
+Review [`bootstrap.sh`](scripts/bootstrap.sh), then paste this into Bash or Zsh as your normal user. It uses `curl` or `wget`; if neither is available on Debian/Ubuntu, Arch, or Omarchy, it installs `curl` first.
 
 ```bash
-( set -e; if ! command -v curl >/dev/null && ! command -v wget >/dev/null && [ "$(uname -s)" = Linux ] && command -v sudo >/dev/null; then if command -v apt-get >/dev/null; then sudo apt-get update; sudo apt-get install -y curl; elif command -v pacman >/dev/null; then sudo pacman -S --needed curl; fi; fi; tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; url=https://raw.githubusercontent.com/QuanDo2000/dotfiles/main/scripts/bootstrap.sh; if command -v curl >/dev/null; then curl -fsS --proto '=https' -o "$tmp" "$url"; elif command -v wget >/dev/null; then wget --https-only -O "$tmp" "$url"; else echo 'No downloader found. Install curl or wget and retry.' >&2; exit 1; fi; bash "$tmp" )
+( set -e; if ! command -v curl >/dev/null && ! command -v wget >/dev/null && [ "$(uname -s)" = Linux ] && command -v sudo >/dev/null; then if command -v apt-get >/dev/null; then sudo apt-get update; sudo apt-get install -y curl; elif command -v omarchy >/dev/null; then omarchy pkg add curl; elif command -v pacman >/dev/null; then sudo pacman -S --needed curl; fi; fi; tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; url=https://raw.githubusercontent.com/QuanDo2000/dotfiles/main/scripts/bootstrap.sh; if command -v curl >/dev/null; then curl -fsS --proto '=https' -o "$tmp" "$url"; elif command -v wget >/dev/null; then wget --https-only -O "$tmp" "$url"; else echo 'No downloader found. Install curl or wget and retry.' >&2; exit 1; fi; bash "$tmp" )
 ```
 
-The script installs any remaining prerequisites on Debian/Arch, then clones to `~/dotfiles` and runs setup. On macOS, finish the Command Line Tools prompt if shown, then rerun the command. See [Nix bootstrap requirements](docs/unix.md#nix-and-home-manager-bootstrap) and [Linux Rex authentication](docs/unix.md#rex-on-linux).
+The script installs any missing prerequisites on Debian, Arch, or Omarchy, then clones to `~/dotfiles` and runs setup. On macOS, finish the Command Line Tools prompt if shown, then rerun the command. See [Nix bootstrap requirements](docs/unix.md#nix-and-home-manager-bootstrap), [Omarchy setup](docs/unix.md#omarchy), and [Rex on Linux](docs/unix.md#rex-on-linux).
 
 ### Fresh NixOS
 

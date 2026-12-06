@@ -14,6 +14,7 @@ in
   profiles = {
     linux = summarize linux;
     arch-server = summarize arch;
+    omarchy = summarize flake.homeConfigurations."${machine.username}@omarchy".config;
     nixos = summarize nixos.home-manager.users.${machine.username};
     nixos-wsl = summarize nixosWsl.home-manager.users.${machine.username};
     darwin = summarize darwin.home-manager.users.${machine.username};
