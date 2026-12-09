@@ -205,6 +205,9 @@ in
   home.stateVersion = "24.11";
   home.sessionPath = [
     "${homeDir}/.local/bin"
+  ] ++ lib.optionals (pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isAarch64) [
+    "/opt/homebrew/bin"
+    "/opt/homebrew/sbin"
   ];
   # Explicit user trust store: use the current pinned bundle, not an inherited one.
   home.sessionVariables.SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-no-trust-rules-bundle.crt";
