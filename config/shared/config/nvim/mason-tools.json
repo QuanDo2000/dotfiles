@@ -1,12 +1,12 @@
 {
-  "registryVersion": "2026-12-05-annual-corn",
-  "registrySha256": "589a4ea42958320f57ac144fb1dd045acb571058e895827b05567f00357c2dd8",
+  "registryVersion": "2026-12-09-droopy-viola",
+  "registrySha256": "627e041929423939d0ebf9af7028bc37356b8be7ae8b2c9ba9aedf4090138c2c",
   "tools": {
     "json-lsp": "4.10.0",
     "lua-language-server": "3.19.2",
     "markdownlint-cli2": "0.24.2",
     "marksman": "2026-02-08",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "stylua": "v2.6.0",
     "taplo": "0.10.0",
     "yaml-language-server": "2.0.0"
