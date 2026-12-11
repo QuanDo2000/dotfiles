@@ -1,6 +1,6 @@
 {
-  "registryVersion": "2026-12-09-droopy-viola",
-  "registrySha256": "627e041929423939d0ebf9af7028bc37356b8be7ae8b2c9ba9aedf4090138c2c",
+  "registryVersion": "2026-12-11-vexed-robert",
+  "registrySha256": "1255c51bdca5ec024a7975138d71be8c09b6028f7e28829df6f8f13816c9b1e4",
   "tools": {
     "json-lsp": "4.10.0",
     "lua-language-server": "3.19.2",
