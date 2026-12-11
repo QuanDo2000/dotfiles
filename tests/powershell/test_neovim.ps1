@@ -19,9 +19,15 @@ function test_neovim_plugin_sync_verifies_installed_directories {
     $script:SeenNvimSync = $null
     $script:NvimCalls = @()
     $toolDir = Join-Path $env:USERPROFILE 'new-winget-tools'
-    New-Item -ItemType Directory -Path $toolDir | Out-Null
-    New-Item -ItemType File -Path (Join-Path $toolDir 'gcc.exe') | Out-Null
     Set-UserPath $toolDir
+    # Simulate Windows application discovery: a fake .exe on a semicolon-
+    # separated PATH is not discoverable by native Get-Command on Unix.
+    Set-CommandMock 'Get-Command' {
+        Assert-Equals 'gcc.exe' $args[0]
+        if (($env:Path -split ';') -contains $toolDir) {
+            [pscustomobject]@{ Source = Join-Path $toolDir 'gcc.exe' }
+        }
+    }
     Set-FunctionMock 'Get-NeovimCommand' {
         Assert-True (($env:Path -split ';') -contains $toolDir) 'refresh PATH before discovering nvim'
         'nvim'
@@ -48,6 +54,7 @@ function test_neovim_plugin_sync_verifies_installed_directories {
     } finally {
         $env:CC = $previousCompiler
         Clear-CommandMock 'nvim'
+        Clear-CommandMock 'Get-Command'
         Set-FunctionMock 'Get-NeovimCommand' $originalGetNeovim
     }
 
@@ -147,9 +154,12 @@ function test_getneovimcommand_uses_winget_fallback {
     New-Item -ItemType File -Path $nvim | Out-Null
     Set-CommandMock 'Get-Command' { return $null }
 
+    $previousProgramFiles = $env:ProgramFiles
     try {
+        $env:ProgramFiles = Join-Path $env:USERPROFILE 'Program Files'
         $result = Get-NeovimCommand
     } finally {
+        $env:ProgramFiles = $previousProgramFiles
         Clear-CommandMock 'Get-Command'
     }
 
