@@ -159,7 +159,14 @@ prepare_github_main_dependency_publication() {
   command git -C "$repo" fetch -q origin
   command git -C "$repo" reset -q --mixed "$before"
   printf 'upstream\n' > "$repo/upstream"
-  printf 'new pin\n' > "$repo/new-pin"
+  printf 'initial\n' > "$repo/managed"
+  mkdir -p "$repo/packages"
+  local manifest="$repo/packages/webcord-release.json"
+  printf '{"version":"4.14.0","sourceHash":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}\n' > "$manifest"
+  command git -C "$repo" add packages
+  command git -C "$repo" commit -qm 'Pin WebCord'
+  command git -C "$repo" push -q origin main
+  printf '{"version":"4.14.1","sourceHash":"sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA="}\n' > "$manifest"
   _dependency_update_fingerprint > "$(_dependency_update_marker full)"
   # Disposable fixture identity, never the user's signing key.
   ssh-keygen -q -t ed25519 -N '' -f "$TEST_TMPDIR/test-signing" || return
@@ -181,7 +188,7 @@ prepare_github_main_dependency_publication() {
       command git "$@"
     fi
   }
-  doctor() { [[ "$DOTFILE_DOCTOR_SKIP_NIX_EVAL" == true && "$(<"$DOTFILES_DIR/managed")" == updated ]]; }
+  doctor() { [[ "$DOTFILE_DOCTOR_SKIP_NIX_EVAL" == true && -f "$DOTFILES_DIR/packages/webcord-release.json" ]]; }
   mkdir "$TEST_TMPDIR/bin"
   local git_binary
   git_binary="$(type -P git)" || return
@@ -190,6 +197,10 @@ prepare_github_main_dependency_publication() {
   cat > "$TEST_TMPDIR/bin/git" <<'SH'
 #!/usr/bin/env bash
 if [[ "${3:-}" == push ]]; then
+  if [[ "${!#}" == *:refs/heads/deliver/deps-* ]]; then
+    printf '%s\n' "${!#}" >> "$PUBLICATION_FIXTURE/stages"
+    exec "$GIT_FIXTURE_BINARY" "$@"
+  fi
   printf '%s\n' "${!#}" >> "$PUBLICATION_FIXTURE/pushes"
   if [[ "${LOSE_MAIN_PUSH_RESPONSE:-}" == true ]]; then
     "$GIT_FIXTURE_BINARY" "$@" || exit $?
@@ -201,26 +212,164 @@ SH
   chmod +x "$TEST_TMPDIR/bin/git"
   cat > "$TEST_TMPDIR/bin/gh" <<'SH'
 #!/usr/bin/env bash
+set -eu
 touch "$PUBLICATION_FIXTURE/gh-called"
-exit 1
+[[ "$1 $2 $3" == 'api --hostname github.com' ]] || exit 1
+api=repos/QuanDo2000/dotfiles/actions
+sha=$(git -C "$PUBLICATION_FIXTURE/repo" for-each-ref --format='%(objectname)' refs/dotfile/ci/)
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+mode=${CI_CASE:-ok}
+[[ $(git --git-dir="$PUBLICATION_FIXTURE/remote.git" rev-parse "refs/heads/deliver/deps-$sha") == "$sha" ]] || exit 1
+case "$4" in
+  "$api/workflows/test.yml/runs?event=push&branch=deliver/deps-$sha&head_sha=$sha&per_page=1")
+    [[ $mode != unavailable ]] || exit 1
+    if [[ $mode == absent || ( $mode == delayed && ! -e $PUBLICATION_FIXTURE/seen ) ]]; then
+      touch "$PUBLICATION_FIXTURE/seen"
+      printf '%s\n' '{"total_count":0,"workflow_runs":[]}'
+      exit 0
+    fi
+    jq -n --arg sha "$sha" --arg mode "$mode" '{total_count:1,workflow_runs:[{
+      id:42,run_attempt:1,head_sha:(if $mode=="wrong" then "other" else $sha end),
+      head_branch:("deliver/deps-"+$sha),event:"push",path:".github/workflows/test.yml",
+      repository:{full_name:"QuanDo2000/dotfiles"},status:"completed",conclusion:"success"}]}' ;;
+  "$api/runs/42/attempts/1/jobs?per_page=100")
+    jq -n --arg sha "$sha" --arg mode "$mode" '{total_count:7,jobs:[
+      ["platform-plan","bash-linux","bash-macos","windows-quick-start","powershell","nix","Required CI"][] |
+      {name:.,run_id:42,run_attempt:1,head_sha:$sha,status:"completed",conclusion:"success"} |
+      if .name!="powershell" then . elif $mode=="missing" then empty elif $mode=="pending" then .status="queued"
+      elif $mode=="failure" or $mode=="skipped" then .conclusion=$mode elif $mode=="mixed" then .run_attempt=2 else . end]}' ;;
+  "$api/runs/42")
+    if [[ $mode == drift ]]; then
+      git --git-dir="$PUBLICATION_FIXTURE/remote.git" update-ref "refs/heads/deliver/deps-$sha" refs/heads/main
+    fi
+    jq -n --arg sha "$sha" --arg mode "$mode" '{id:42,run_attempt:(if $mode=="rerun" then 2 else 1 end),head_sha:$sha,status:"completed",conclusion:"success"}' ;;
+  *) exit 1 ;;
+esac
 SH
   chmod +x "$TEST_TMPDIR/bin/gh"
+  sleep() { [[ $1 == 30 ]] && touch "$TEST_TMPDIR/waited"; }
 }
 
-test_github_main_dependency_publication_pushes_signed_commit_without_ci() {
+test_github_dependency_ci_holds_and_resumes_exact_signed_head() {
+  prepare_github_main_dependency_publication || return
+  local before candidate='' current output status mode
+  before="$(git -C "$DOTFILES_DIR" rev-parse HEAD)"
+  command git -C "$DOTFILES_DIR" config --unset gpg.ssh.allowedSignersFile
+  for mode in unavailable absent wrong missing pending failure skipped mixed rerun; do
+    if [[ -n "$candidate" ]]; then
+      command git -C "$DOTFILES_DIR" config user.signingkey "$TEST_TMPDIR/test-signing.pub"
+    fi
+    status=0
+    output="$(CI_CASE="$mode" _publish_dependency_update full 2>&1)" || status=$?
+    assert_equals 1 "$status"
+    assert_contains "$output" 'Cross-platform CI not verified'
+    current="$(git -C "$DOTFILES_DIR" for-each-ref --format='%(objectname)' refs/dotfile/ci/)"
+    candidate=${candidate:-$current}
+    assert_equals "$candidate" "$current"
+    assert_equals "$before" "$(git --git-dir="$TEST_TMPDIR/remote.git" rev-parse main)"
+    assert_equals "$before" "$(git -C "$DOTFILES_DIR" rev-parse HEAD)"
+    [[ ! -e "$TEST_TMPDIR/pushes" ]] || return 1
+    _validate_pending_dependency_update full
+  done
+  output="$(_publish_dependency_update full 2>&1)" || { printf '%s\n' "$output" >&2; return 1; }
+  assert_equals "$candidate" "$(git --git-dir="$TEST_TMPDIR/remote.git" rev-parse main)"
+  assert_equals "$candidate:refs/heads/deliver/deps-$candidate" "$(<"$TEST_TMPDIR/stages")"
+  assert_equals '' "$(git -C "$DOTFILES_DIR" for-each-ref refs/dotfile/ci/)"
+}
+
+test_github_staging_ref_drift_blocks_main_and_never_overwrites() {
+  prepare_github_main_dependency_publication || return
+  local before head output status=0
+  before="$(git -C "$DOTFILES_DIR" rev-parse HEAD)"
+  output="$(CI_CASE=drift _publish_dependency_update full 2>&1)" || status=$?
+  assert_equals 1 "$status"
+  assert_contains "$output" 'staging ref changed'
+  head="$(git -C "$DOTFILES_DIR" for-each-ref --format='%(objectname)' refs/dotfile/ci/)"
+  status=0
+  output="$(_publish_dependency_update full 2>&1)" || status=$?
+  assert_equals 1 "$status"
+  assert_contains "$output" 'Cannot confirm the CI staging ref'
+  assert_equals "$before" "$(git --git-dir="$TEST_TMPDIR/remote.git" rev-parse "refs/heads/deliver/deps-$head")"
+  assert_equals "$before" "$(git --git-dir="$TEST_TMPDIR/remote.git" rev-parse main)"
+  [[ ! -e "$TEST_TMPDIR/pushes" ]] || return 1
+  _validate_pending_dependency_update full
+}
+
+test_routine_dependency_policy_accepts_only_narrow_pi_and_font_updates() {
+  local repo="$TEST_TMPDIR/policy" base tree pin
+  mkdir -p "$repo/packages"
+  git init -q "$repo"
+  DOTFILES_DIR="$repo"
+  cp "$REPO_DIR"/packages/{pi-agent-release,pi-agent-npm-shrinkwrap,firacode-nerd-font-release}.json "$repo/packages/"
+  git -C "$repo" add packages
+  base="$(git -C "$repo" write-tree)"
+  python3 - "$repo/packages" <<'PY'
+from pathlib import Path
+import sys, json
+root = Path(sys.argv[1])
+for p in root.glob('*.json'):
+    d = json.loads(p.read_text())
+    v = d['version']
+    prefix, patch = v.rsplit('.',1)
+    d['version'] = prefix + '.' + str(int(patch)+1)
+    if 'url' in d:
+        d['url'] = d['url'].replace(v, d['version'])
+        d['sha256'] = 'a'*64
+    elif 'packages' in d:
+        d['packages']['']['version'] = d['version']
+    else:
+        d['sourceHash'] = 'sha256-'+'A'*43+'='
+        d['npmDepsHash'] = 'sha256-'+'B'*42+'A='
+    p.write_text(json.dumps(d))
+PY
+  git -C "$repo" add packages/pi-agent-release.json packages/pi-agent-npm-shrinkwrap.json 2>/dev/null || return 1
+  tree="$(git -C "$repo" write-tree)"
+  _routine_dependency_candidate "$base" "$tree" ai || return 1
+  pin=packages/pi-agent-npm-shrinkwrap.json
+  jq '.packages[""].dependencies.extra="1.0.0"' "$repo/$pin" > "$repo/changed"
+  mv "$repo/changed" "$repo/$pin"
+  git -C "$repo" add "$pin"
+  if _routine_dependency_candidate "$base" "$(git -C "$repo" write-tree)" ai; then return 1; fi
+  git -C "$repo" read-tree "$base"
+  git -C "$repo" add packages/firacode-nerd-font-release.json
+  tree="$(git -C "$repo" write-tree)"
+  _routine_dependency_candidate "$base" "$tree" full || return 1
+  if _routine_dependency_candidate "$base" "$tree" ai; then return 1; fi
+}
+
+test_github_nonroutine_changes_never_stage() {
+  prepare_github_main_dependency_publication || return
+  local before output status version file="$DOTFILES_DIR/packages/webcord-release.json"
+  before="$(git -C "$DOTFILES_DIR" rev-parse HEAD)"
+  for version in 4.15.0 5.0.0 4.14.2 4.14.1-beta 4.13.9 4.14.1; do
+    printf '{"version":"%s","sourceHash":"sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA="}\n' "$version" > "$file"
+    if [[ $version == 4.14.1 ]]; then printf 'unexpected\n' > "$DOTFILES_DIR/managed"; fi
+    _dependency_update_fingerprint > "$(_dependency_update_marker full)"
+    status=0
+    output="$(_publish_dependency_update full 2>&1)" || status=$?
+    assert_equals 1 "$status"
+    assert_contains "$output" 'compatibility review'
+    [[ ! -e "$TEST_TMPDIR/stages" && ! -e "$TEST_TMPDIR/pushes" && ! -e "$TEST_TMPDIR/gh-called" ]] || return 1
+    assert_equals "$before" "$(git --git-dir="$TEST_TMPDIR/remote.git" rev-parse main)"
+    _validate_pending_dependency_update full
+  done
+}
+
+test_github_main_dependency_publication_pushes_signed_commit_after_ci() {
   prepare_github_main_dependency_publication || return
   local repo="$DOTFILES_DIR" remote="$TEST_TMPDIR/remote.git" before output head
   before="$(git -C "$repo" rev-parse HEAD)"
-  output="$(_publish_dependency_update full 2>&1)" || { printf '%s\n' "$output" >&2; return 1; }
+  output="$(CI_CASE=delayed _publish_dependency_update full 2>&1)" || { printf '%s\n' "$output" >&2; return 1; }
+  [[ -e "$TEST_TMPDIR/waited" ]] || return 1
   head="$(git -C "$repo" rev-parse HEAD)"
-  assert_contains "$output" 'CI runs separately'
+  assert_contains "$output" 'Confirmed activated dependency commit'
   assert_equals "$head:refs/heads/main" "$(<"$TEST_TMPDIR/pushes")"
-  assert_equals false "$([[ -e "$TEST_TMPDIR/gh-called" ]] && echo true || echo false)"
+  assert_equals true "$([[ -e "$TEST_TMPDIR/gh-called" ]] && echo true || echo false)"
   assert_equals "$head" "$(git --git-dir="$remote" rev-parse main)"
   assert_equals "$before" "$(git -C "$repo" show -s --format=%P HEAD)"
   git -C "$repo" verify-commit "$head" || return
   assert_equals '' "$(git -C "$repo" status --porcelain)"
-  assert_equals 'new pin' "$(<"$repo/new-pin")"
+  assert_equals '4.14.1' "$(jq -r .version "$repo/packages/webcord-release.json")"
 }
 
 test_github_main_dependency_publication_preserves_edits_on_rejection() {
@@ -229,6 +378,8 @@ test_github_main_dependency_publication_preserves_edits_on_rejection() {
   before="$(git -C "$repo" rev-parse HEAD)"
   cat > "$remote/hooks/pre-receive" <<'SH'
 #!/usr/bin/env bash
+read -r _ _ ref
+[[ $ref == refs/heads/main ]] || exit 0
 printf '%s\n' 'Required CI is expected' >&2
 exit 1
 SH
@@ -266,7 +417,7 @@ test_github_main_dependency_publication_recovers_after_lost_push_response() {
   assert_equals "$head" "$(git -C "$repo" rev-parse HEAD)"
   assert_equals '' "$(git -C "$repo" status --porcelain)"
   assert_equals '' "$(git -C "$repo" for-each-ref refs/dotfile/published-dependencies)"
-  assert_equals 'new pin' "$(<"$repo/new-pin")"
+  assert_equals '4.14.1' "$(jq -r .version "$repo/packages/webcord-release.json")"
 }
 
 test_python_pin_batch_uses_one_nix_develop_and_preserves_order() {

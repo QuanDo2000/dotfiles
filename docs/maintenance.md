@@ -8,11 +8,28 @@ checks the current machine's profile, shows the uncommitted diff, then automatic
 approves and activates validated changes. AI-only updates use the same full gate.
 Previously validated pending updates can resume under their earlier validation.
 After successful activation and local health checks, an update tracking
-`QuanDo2000/dotfiles` on GitHub `main` pushes a signed fast-forward directly
-and updates the local checkout. GitHub Actions runs the full test matrix on
-`main` after the push; the updater does not wait for it. Use a canonical GitHub
-remote, authenticate Git, and configure commit signing before updating. The
-GitHub ruleset must permit the updater's direct push without prior status checks.
+`QuanDo2000/dotfiles` on GitHub `main` classifies the validated Git tree before
+publication. This gate does not change local activation. Only one stable next
+patch of WebCord, FiraCode Nerd Font or Pi (root version only in the shrinkwrap)
+with the expected manifest shape is routine. AI-only mode accepts only Pi.
+Other updates, including mixed refreshes, flake changes, new dependency graphs,
+major/minor jumps or unexpected files, stay pending for compatibility review.
+
+For a routine authorized update, the updater retains the signed candidate locally
+and creates `deliver/deps-<sha>` only if absent. It checks the remote tip and
+waits up to about 45 minutes for Tests (about two minutes for initial discovery).
+A timeout leaves the candidate pending; rerun the same update after review.
+The updater reuses unchanged candidates, verifies retained signatures,
+and requires a single successful push run of `test.yml` on that branch and SHA.
+All seven jobs, including PowerShell, macOS, Linux, Nix and Required CI, must
+pass on the same attempt. Missing, skipped, failed or ambiguous evidence leaves
+edits pending. This intentionally treats managed pin sets as shared; if the
+workflow changes, review the expected jobs rather than bypassing the gate.
+Use authenticated Git and `gh` with Actions read access. Configure signing and
+trusted verification (managed SSH Ed25519 public keys work without a separate
+allowed-signers list). After verification the updater pushes a leased signed
+fast-forward to `main` and updates the local checkout. Staging refs are not
+removed remotely. Branch rules must still authorize the fast-forward.
 If the push is rejected or `main` has advanced, validated edits are left pending
 rather than overwriting the remote tip. Other upstreams retain the commit,
 rebase, recheck, and push flow.

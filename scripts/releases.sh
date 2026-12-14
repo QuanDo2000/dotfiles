@@ -802,6 +802,115 @@ function _require_published_dependency_pins {
     || fail "Could not clear the integrated dependency snapshot"
 }
 
+# Only the repository's Tests push workflow on this signed commit can release it.
+# Classify the immutable Git objects, not filenames reported by the working tree.
+# Unknown schemas, multiple releases and dependency graph changes need review.
+_routine_dependency_candidate() {
+  python3 - "$DOTFILES_DIR" "$1" "$2" "$3" <<'PY'
+import json, re, subprocess, sys
+repo, base, tree, scope = sys.argv[1:]
+def git(*args):
+    return subprocess.check_output(['git', '-C', repo, *args])
+def unique(pairs):
+    if len(dict(pairs)) != len(pairs): raise ValueError('duplicate field')
+    return dict(pairs)
+def load(rev, path):
+    return json.loads(git('show', rev + ':' + path), object_pairs_hook=unique)
+def require(ok):
+    if not ok: raise ValueError('non-routine change')
+def routine():
+    raw = git('diff-tree', '--no-commit-id', '-r', '--raw', '--no-renames', '-z', base, tree).split(b'\0')
+    require(raw.pop() == b'' and len(raw) in (2, 4))
+    require(all(r.startswith(b':100644 100644 ') and r.endswith(b' M') for r in raw[::2]))
+    paths = {p.decode() for p in raw[1::2]}
+    pi = 'packages/pi-agent-release.json'
+    lock = 'packages/pi-agent-npm-shrinkwrap.json'
+    web = 'packages/webcord-release.json'
+    font = 'packages/firacode-nerd-font-release.json'
+    require(scope in ('ai', 'full'))
+    if paths == {pi, lock}: path = pi
+    elif scope == 'full' and paths in ({web}, {font}): path = next(iter(paths))
+    else: raise ValueError('unexpected pin set')
+    old, new = (load(rev, path) for rev in (base, tree))
+    v, w = old['version'], new['version']
+    require(re.fullmatch(r'[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', v))
+    prefix, patch = v.rsplit('.', 1)
+    require(w == prefix + '.' + str(int(patch) + 1))
+    if path == font:
+        require(set(old) == set(new) == {'version','url','sha256'})
+        for item in (old, new):
+            require(item['url'] == 'https://github.com/ryanoasis/nerd-fonts/releases/download/v' + item['version'] + '/FiraCode.zip')
+            require(re.fullmatch('[0-9a-f]{64}', item['sha256']))
+        require(old['sha256'] != new['sha256'])
+        return
+    hashes = {'sourceHash','npmDepsHash'} if path == pi else {'sourceHash'}
+    require(set(old) == set(new) == hashes | {'version'})
+    for key in hashes:
+        require(old[key] != new[key] and all(re.fullmatch(r'sha256-[A-Za-z0-9+/]{43}=', d[key]) for d in (old,new)))
+    if path == pi:
+        a,b = (load(rev,lock) for rev in (base,tree))
+        require(a['name'] == '@earendil-works/pi-coding-agent' and a['lockfileVersion'] == 3)
+        require(a['version'] == a['packages']['']['version'] == v)
+        a['version'] = a['packages']['']['version'] = w
+        require(a == b)
+try: routine()
+except (ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError): sys.exit(1)
+PY
+}
+
+_stage_dependency_candidate() {
+  local remote="$1" head="$2" ref="refs/heads/deliver/deps-$2" tip
+  tip="$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" "$ref")" || return 1
+  if [[ -z "$tip" ]]; then
+    timeout 120s git -C "$DOTFILES_DIR" push --no-follow-tags --force-with-lease="$ref:" "$remote" "$head:$ref" || return 1
+    tip="$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" "$ref")" || return 1
+  fi
+  [[ "$tip" == "$head"$'\t'"$ref" ]]
+}
+
+_dependency_ci_passed() {
+  local head="$1" branch="deliver/deps-$1" api=repos/QuanDo2000/dotfiles/actions run key jobs latest
+  local deadline=$((SECONDS + 2700)) state missing=0
+  while :; do
+    run="$(timeout 45s gh api --hostname github.com "$api/workflows/test.yml/runs?event=push&branch=$branch&head_sha=$head&per_page=1")" || return 1
+    state="$(jq -er --arg sha "$head" --arg branch "$branch" '
+      if .total_count == 0 and .workflow_runs == [] then "waiting" else
+      select(.total_count == 1 and (.workflow_runs | length) == 1) | .workflow_runs[0] |
+      select(.head_sha == $sha and .head_branch == $branch and .event == "push" and
+        .path == ".github/workflows/test.yml" and .repository.full_name == "QuanDo2000/dotfiles") | .status end
+    ' <<< "$run")" || return 1
+    case "$state" in
+      completed) break ;;
+      waiting|queued|in_progress|requested|pending)
+        if [[ "$state" == waiting ]]; then
+          missing=$((missing + 1))
+          (( missing <= 4 )) || return 1
+        fi
+        (( SECONDS < deadline )) && sleep 30 || return 1 ;;
+      *) return 1 ;;
+    esac
+  done
+  key="$(jq -er --arg sha "$head" --arg branch "$branch" '
+    select(.total_count == 1 and (.workflow_runs | length) == 1) | .workflow_runs[0] |
+    select(.head_sha == $sha and .head_branch == $branch and .event == "push" and
+      .path == ".github/workflows/test.yml" and .repository.full_name == "QuanDo2000/dotfiles" and
+      .status == "completed" and .conclusion == "success") | "\(.id)/attempts/\(.run_attempt)"
+  ' <<< "$run")" && [[ "$key" =~ ^[1-9][0-9]*/attempts/[1-9][0-9]*$ ]] || return 1
+  jobs="$(timeout 45s gh api --hostname github.com "$api/runs/$key/jobs?per_page=100")" || return 1
+  jq -e --arg sha "$head" --arg key "$key" '
+    ["platform-plan", "bash-linux", "bash-macos", "windows-quick-start", "powershell", "nix", "Required CI"] as $required |
+    .total_count == ($required|length) and ([.jobs[].name]|sort) == ($required|sort) and
+    all(.jobs[]; .head_sha == $sha and "\(.run_id)/attempts/\(.run_attempt)" == $key and
+      .status == "completed" and .conclusion == "success")
+  ' <<< "$jobs" >/dev/null || return 1
+  # Reject a rerun started while we were reading the job list.
+  latest="$(timeout 45s gh api --hostname github.com "$api/runs/${key%%/*}")" || return 1
+  jq -e --arg sha "$head" --arg key "$key" '
+    .head_sha == $sha and "\(.id)/attempts/\(.run_attempt)" == $key and
+    .status == "completed" and .conclusion == "success"
+  ' <<< "$latest" >/dev/null
+}
+
 _publish_github_dependency_update() (
   local scope="$1" remote="$2" base="$3" subject="$4" local_ref="$5"
   local work tree head main main_head
@@ -814,7 +923,7 @@ _publish_github_dependency_update() (
     if [[ -d "$work/checkout" ]]; then
       git -C "$DOTFILES_DIR" worktree remove --force "$work/checkout" || return 1
     fi
-    rm -f "$work/index" "$work/patch"
+    rm -f "$work/index" "$work/patch" "$work/signers"
     rmdir "$work"
   }
   trap '_cleanup_dependency_candidate || warn "Could not remove disposable dependency workspace: $work"' EXIT
@@ -842,12 +951,48 @@ _publish_github_dependency_update() (
       && [[ -n "$head" && "$(git -C "$DOTFILES_DIR" show -s --format='%P %T' "$head")" == "$base $tree" ]] \
       || fail "GitHub main changed before publication; leaving dependency changes pending for review"
   else
-    git -C "$DOTFILES_DIR" worktree add --quiet --detach "$work/checkout" "$base" \
-      && git -C "$work/checkout" apply --index "$work/patch" \
-      && git -C "$work/checkout" commit -S -m "$subject" \
-      && head="$(git -C "$work/checkout" rev-parse HEAD)" \
-      && [[ "$(git -C "$work/checkout" show -s --format='%P %T' "$head")" == "$base $tree" ]] \
-      || fail "Could not commit the validated dependency snapshot; leaving changes pending"
+    _routine_dependency_candidate "$base" "$tree" "$scope" \
+      || fail "Dependency update requires compatibility review before staging; leaving changes pending"
+    local candidate_ref="refs/dotfile/ci/$base/$tree"
+    head="$(git -C "$DOTFILES_DIR" for-each-ref --format='%(objectname)' "$candidate_ref")" \
+      || fail "Cannot inspect the signed CI candidate"
+    if [[ -z "$head" ]]; then
+      git -C "$DOTFILES_DIR" worktree add --quiet --detach "$work/checkout" "$base" \
+        && git -C "$work/checkout" apply --index "$work/patch" \
+        && git -C "$work/checkout" commit -S -m "$subject" \
+        && head="$(git -C "$work/checkout" rev-parse HEAD)" \
+        && [[ "$(git -C "$work/checkout" show -s --format='%P %T' "$head")" == "$base $tree" ]] \
+        || fail "Could not commit the validated dependency snapshot; leaving changes pending"
+      git -C "$DOTFILES_DIR" update-ref "$candidate_ref" "$head" "" \
+        || fail "Could not retain signed CI candidate; leaving changes pending"
+    else
+      # Managed SSH profiles specify a public signing key, not an allowed-signers list.
+      local pubkey
+      local -a verify_opts=()
+      if [[ "$(git -C "$DOTFILES_DIR" config --get gpg.format)" == ssh ]] \
+        && ! git -C "$DOTFILES_DIR" config --get gpg.ssh.allowedSignersFile >/dev/null; then
+        pubkey="$(git -C "$DOTFILES_DIR" config --path --get user.signingkey)" \
+          && [[ "$pubkey" == /*.pub && -f "$pubkey" ]] \
+          && awk 'NR==1 && $1=="ssh-ed25519" && NF>=2 { print "updater", $1, $2; ok=1 } END { exit !(ok && NR==1) }' "$pubkey" > "$work/signers" \
+          || fail "Cannot establish the configured SSH signing identity; leaving changes pending"
+        verify_opts=(-c "gpg.ssh.allowedSignersFile=$work/signers")
+      fi
+      [[ "$head" =~ ^[0-9a-f]{40}$ && "$(git -C "$DOTFILES_DIR" show -s --format='%P %T' "$head")" == "$base $tree" ]] \
+        && git -C "$DOTFILES_DIR" "${verify_opts[@]}" verify-commit "$head" \
+        || fail "Cannot verify retained signed candidate; check trusted signers. Leaving changes pending"
+    fi
+    _validate_pending_dependency_update "$scope"
+    _stage_dependency_candidate "$remote" "$head" \
+      || fail "Cannot confirm the CI staging ref for $head; leaving changes pending"
+    _dependency_ci_passed "$head" \
+      || fail "Cross-platform CI not verified for $head; leaving changes pending for review or retry"
+    [[ "$(git -C "$DOTFILES_DIR" symbolic-ref --quiet HEAD)" == "$local_ref" ]] \
+      && git -C "$DOTFILES_DIR" diff --cached --quiet HEAD -- \
+      || fail "Checkout changed during CI; leaving changes pending"
+    [[ "$(git -C "$DOTFILES_DIR" remote get-url --push --all "$remote")" == "$push_urls" ]] \
+      && [[ "$(git -C "$DOTFILES_DIR" remote get-url --all "$remote")" == "$fetch_urls" ]] \
+      && [[ "$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" "refs/heads/deliver/deps-$head")" == "$head"$'\t'"refs/heads/deliver/deps-$head" ]] \
+      || fail "Remote or staging ref changed during CI; leaving changes pending"
     _validate_pending_dependency_update "$scope"
     # The verified single parent is the exact leased tip: never rewrite history.
     timeout 120s git -C "$DOTFILES_DIR" push --no-follow-tags --force-with-lease="refs/heads/main:$base" "$remote" "$head:refs/heads/main" \
@@ -882,7 +1027,9 @@ _publish_github_dependency_update() (
     fail "main advanced but local fast-forward failed; the published snapshot is retained. Review the checkout and pull before activating again."
   fi
   _require_published_dependency_pins
-  info "Activated and published dependency commit $head to main (CI runs separately)" --force
+  git -C "$DOTFILES_DIR" update-ref -d "refs/dotfile/ci/$base/$tree" "$head" \
+    || warn "Could not retire the local CI candidate ref"
+  info "Confirmed activated dependency commit $head on main" --force
 )
 
 function _publish_dependency_update {
