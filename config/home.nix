@@ -284,8 +284,6 @@ in
       **/._*
       **/.DS_Store
       **/*.iso
-      **/*.pfx
-      **/recovery/**
     '';
   };
 
