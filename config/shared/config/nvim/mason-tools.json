@@ -1,6 +1,6 @@
 {
-  "registryVersion": "2026-12-11-vexed-robert",
-  "registrySha256": "1255c51bdca5ec024a7975138d71be8c09b6028f7e28829df6f8f13816c9b1e4",
+  "registryVersion": "2026-12-13-sleepy-rule",
+  "registrySha256": "c04e23d0b7e1cea34dc767f1c7946adecfdb830c091eacec46d1fdfbe214ea83",
   "tools": {
     "json-lsp": "4.10.0",
     "lua-language-server": "3.19.2",
