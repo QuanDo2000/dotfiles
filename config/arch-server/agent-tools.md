@@ -2,6 +2,12 @@
 
 ## Parallel engineering
 
+Global `workflow_events` counts valid records even when a manifest is missing or another record is malformed. Those incomplete histories are excluded only from per-project feedback to avoid attributing retries incorrectly.
+
+**Feedback, on demand.** At handoff run `agent-flow metrics` and inspect `feedback_by_project`. Count only completed `verified` or `failed` events as checks. A subsequent check on the same task after failure or rejection is a retry; other repeats are rechecks. Baseline drift is separate. Preflight blocks, interrupted runs and retries under new IDs are not inferred. `unreadable_tasks` indicates excluded histories; rerun after a concurrent write. Counts are cumulative, not a success rate.
+
+Pass `--findings N` to `review` for actionable issues (0 for a clean review); omitted and older counts are unknown, not zero. Log each actual manual intervention once with `agent-flow intervention ID --reason scope|approval|correction|recovery|other`. Use one category, not free text. This only appends an event, never grants approval. No entries means none logged, not proof of autonomy. Investigate repeated failures before retrying, reconcile drift before export and turn recurring review findings into targeted regression tests. No polling or scheduled jobs.
+
 If the primary changes, stop the old worker and preserve its workspace. Start a fresh task. Inspect old edits including untracked files and line endings. For an existing reviewed candidate, use `git -C NEW_WORK apply --check OLD_TASK/candidate.diff` before applying only to NEW_WORK; otherwise manually transplant intended edits there, reconciling conflicts against the new baseline. Compare raw files before rerunning check and independent review. Never reuse old evidence. Git transformations such as CRLF normalization block handoff; reconcile explicitly rather than losing edits.
 
 1. `agent-flow start dotfiles --goal 'observable acceptance criteria' --author worker-a` (also `q0` or `trading`). Assign each worker its own returned `work` directory. Each private Git worktree starts from the current source snapshot, including eligible uncommitted files, without a remote or access to the primary Git index. Do not commit there. The directory isolates edits, not processes. Run untrusted tests only via the gate. Keep secrets out of source. Trading copies selected Python and check files, never ledgers.

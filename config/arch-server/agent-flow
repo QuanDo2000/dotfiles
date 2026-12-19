@@ -16,10 +16,13 @@ start = subs.add_parser('start')
 start.add_argument('project', choices=projects)
 start.add_argument('--goal', required=True)
 start.add_argument('--author', required=True)
-for op in ('check','review','export','clean','status'):
+for op in ('check','review','export','clean','status','intervention'):
     sub = subs.add_parser(op)
     sub.add_argument('task')
+    if op=='intervention':
+        sub.add_argument('--reason',required=True,choices=['scope','approval','correction','recovery','other'])
     if op=='review':
+        sub.add_argument('--findings',type=int,help='Number of actionable findings, including zero if reviewed clean')
         sub.add_argument('--reviewer',required=True)
         sub.add_argument('--expect',required=True)
         sub.add_argument('--verdict',choices=['accept','reject'],required=True)
@@ -37,14 +40,57 @@ def save(path, row):
 
 if a.action=='metrics':
     counts=collections.Counter()
+    feedback={}
+    unreadable=0
     for events in store.glob('*/events.jsonl'):
-        for line in events.read_text().splitlines():
-            counts[json.loads(line)['event']]+=1
+        try:
+            rows=[]
+            damaged=False
+            for line in events.read_bytes().splitlines():
+                try:
+                    row=json.loads(line)
+                    if not isinstance(row,dict) or not isinstance(row.get('event'),str): raise ValueError
+                except ValueError:
+                    damaged=True
+                    continue
+                counts[row['event']]+=1
+                rows.append(row)
+            if damaged: raise ValueError
+            name=read(events.parent/'task.json')['project']
+            if name not in projects: raise ValueError
+        except (OSError,ValueError,TypeError,KeyError):
+            unreadable+=1
+            continue
+        summary=feedback.setdefault(name,dict(tasks=0,checks=0,failed=0,retries=0,rechecks=0,
+            rejected=0,findings=0,reviews_missing_count=0,interventions_logged={},baseline_drift=0))
+        summary['tasks']+=1
+        previous=None
+        for row in rows:
+            label=row['event']
+            if label in ('verified','failed'):
+                summary['checks']+=1
+                summary['failed']+=int(label=='failed')
+                if previous:
+                    summary['retries' if previous in ('failed','rejected') else 'rechecks']+=1
+                previous=label
+            elif label in ('accepted','rejected'):
+                previous=label
+                summary['rejected']+=int(label=='rejected')
+                n=row.get('findings')
+                if type(n) is int and n>=0: summary['findings']+=n
+                else: summary['reviews_missing_count']+=1
+            elif label=='baseline_drift': summary['baseline_drift']+=1
+            elif label=='intervention':
+                reasons=summary['interventions_logged']
+                reason=row.get('reason')
+                if reason not in ('scope','approval','correction','recovery','other'): reason='other'
+                reasons[reason]=reasons.get(reason,0)+1
     gates=collections.Counter()
     for receipt in (home/'.local/state/agent-gate').glob('*.json'):
         r=read(receipt)
         gates['drift' if r['drift'] else 'passed' if r['accepted'] else 'failed']+=1
-    output({'workflow_events':dict(counts),'primary_receipts':dict(gates)})
+    output({'workflow_events':dict(counts),'primary_receipts':dict(gates),
+            'feedback_by_project':feedback,'unreadable_tasks':unreadable})
     sys.exit()
 
 key=secrets.token_hex(12) if a.action=='start' else a.task
@@ -106,6 +152,8 @@ if a.action=='start':
                origin=git('rev-parse','HEAD').decode().strip(),state='editing',failures=0,format=2)
     save(manifest,state);event('started');output(state);sys.exit()
 if a.action=='status': output(state);sys.exit()
+if a.action=='intervention':
+    event('intervention',reason=a.reason);output({'id':key,'logged':a.reason});sys.exit()
 if state['state']=='closed' or work.resolve()!=work or not work.is_dir(): stop('not an active worktree')
 if (work/'.git').is_symlink() or (work/'.git').read_text().strip()!='gitdir: '+str(task/'repo'): stop('unexpected git directory')
 if git('rev-parse','HEAD').decode().strip()!=state['origin']: stop('task HEAD changed; retain for manual reconciliation')
@@ -172,10 +220,11 @@ digest,paths,patch=candidate()
 if digest!=state['sha256'] or hashlib.sha256(patch).hexdigest()!=state['patch_sha256'] or patch!=(task/'candidate.diff').read_bytes(): stop('review invalidated by changes')
 if gate(mode,'--evidence').split()[-1]!=digest: stop('wrong evidence digest')
 if a.action=='review':
+    if a.findings is not None and a.findings<0: stop('negative findings count')
     if state['state']!='review_required' or a.expect!=digest: stop('wrong review target')
     if not a.reviewer.strip() or a.reviewer.strip().casefold()==state['author'].casefold() or not a.reference.strip(): stop('distinct reviewer and decision reference required')
     state.update(state='accepted' if a.verdict=='accept' else 'rejected',review={'by':a.reviewer,'reference':a.reference,'verdict':a.verdict})
-    save(manifest,state);event(state['state']);output(state);sys.exit()
+    save(manifest,state);event(state['state'],findings=a.findings);output(state);sys.exit()
 if state['state']!='accepted': stop('independent review outstanding')
 unchanged()
 out=task/(state['patch_sha256']+'.patch')
