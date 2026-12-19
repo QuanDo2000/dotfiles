@@ -143,7 +143,12 @@ if a.seed or a.fingerprint:
     if a.seed:
         import re
         if not re.fullmatch('[a-f0-9]{24}',a.seed): p.error('Invalid task identifier')
-        dest=home/'.local/state/agent-flow'/a.seed/'home'/root.relative_to(home)
+        store=home/'.local/state/agent-flow'
+        for d in (store,store/a.seed,store/a.seed/'home'):
+            if not d.is_dir() or d.resolve()!=d or d.stat().st_mode & 0o077 or d.stat().st_uid!=os.getuid():
+                sys.exit('Expected existing private task directories')
+        os.umask(0o077)
+        dest=store/a.seed/'home'/root.relative_to(home)
         if dest.resolve()!=dest: sys.exit('Unexpected task location')
         dest.mkdir(mode=0o700,parents=True,exist_ok=False)
     digest=snapshot(dest)

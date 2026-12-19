@@ -74,6 +74,23 @@ def gate(*args, primary=False):
 def git(*args,env=None):
     return subprocess.check_output(['/usr/bin/git','--no-replace-objects','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','core.autocrlf=false',*args],cwd=work,env=env or base_env,timeout=60)
 
+def verify_index(env,expected):
+    digest=hashlib.sha256()
+    for item in git('ls-files','--stage','-z',env=env).split(b'\0')[:-1]:
+        meta,name=item.split(b'\t',1)
+        kind,oid,stage=meta.split()
+        path=work/os.fsdecode(name)
+        mode=path.lstat().st_mode
+        if path.is_symlink():
+            data=os.fsencode(os.readlink(path)); target=b'120000'
+        elif path.is_file():
+            data=path.read_bytes(); target=b'100755' if mode&0o111 else b'100644'
+        else: stop('unsupported index entry')
+        blob=hashlib.sha1(b'blob %d\0'%len(data)+data).hexdigest().encode()
+        if stage!=b'0' or kind!=target or blob!=oid: stop('Git transformed input: '+str(path))
+        digest.update(name+b'\0'+str(mode).encode()+b'\0'+hashlib.sha256(data).digest())
+    if digest.hexdigest()!=expected: stop('index differs from gate inventory')
+
 if a.action=='start':
     if not a.goal.strip() or not a.author.strip(): stop('provide criteria and author')
     (private/'.hermes/cache/scratch').mkdir(parents=True)
@@ -83,9 +100,10 @@ if a.action=='start':
     baseline=gate('--seed',key,primary=True)
     git('init','-q','--separate-git-dir',str(task/'repo'))
     git('add','-f','--','.')
+    verify_index(base_env,gate('--fingerprint'))
     git('-c','user.name=Local snapshot','-c','user.email=snapshot@localhost','commit','-qm','Private source baseline')
     state=dict(id=key,project=project,work=str(work),author=a.author.strip(),goal=a.goal.strip(),baseline=baseline,initial=gate('--fingerprint'),
-               origin=git('rev-parse','HEAD').decode().strip(),state='editing',failures=0)
+               origin=git('rev-parse','HEAD').decode().strip(),state='editing',failures=0,format=2)
     save(manifest,state);event('started');output(state);sys.exit()
 if a.action=='status': output(state);sys.exit()
 if state['state']=='closed' or work.resolve()!=work or not work.is_dir(): stop('not an active worktree')
@@ -100,6 +118,7 @@ if a.action=='clean':
     work.rename(task/'retired');state['state']='closed';save(manifest,state);event('closed');output(state);sys.exit()
 
 def candidate():
+    if state.get('format')!=2: stop('legacy baseline; transplant to fresh task')
     if git('ls-files','--others','--ignored','--exclude-standard','-z'): stop('ignored files present; verify scope')
     before=gate('--fingerprint')
     with tempfile.TemporaryDirectory(dir=task) as td:
@@ -111,7 +130,14 @@ def candidate():
         if project=='trading':
             selected=set(json.loads(gate('--inputs')))
             if set(paths)-selected: stop('outside trading source filter')
+        verify_index(env,before)
         patch=diff('--binary','--full-index')
+        tree=git('write-tree',env=env)
+        git('read-tree',state['origin'],env=env)
+        if patch:
+            trial=P(td)/'trial.diff';trial.write_bytes(patch)
+            git('apply','--cached','--whitespace=nowarn',str(trial),env=env)
+        if git('write-tree',env=env)!=tree: stop('patch reconstruction mismatch')
     if before!=gate('--fingerprint'): stop('input drift')
     return before,paths,patch
 
@@ -120,6 +146,7 @@ def unchanged():
         event('baseline_drift');stop('primary changed; reconcile before handoff')
 
 if a.action=='check':
+    unchanged()
     if state['failures']>=3: stop('three failed attempts; retain evidence and start a new task after diagnosis')
     state['state']='checking';state.pop('review',None);save(manifest,state)
     digest,paths,patch=candidate()
@@ -129,7 +156,8 @@ if a.action=='check':
     elapsed=round(time.monotonic()-started,2)
     if rc or candidate()!=(digest,paths,patch):
         state['failures']+=1;state['state']='failed';save(manifest,state);event('failed',seconds=elapsed);stop('failed or changed inputs')
-    gate(mode,'--evidence')
+    if gate(mode,'--evidence').split()[-1]!=digest: stop('wrong evidence digest')
+    unchanged()
     risky=[n for n in paths if re.search(r'(^|/)(tests?|scripts|\.github|bootstrap|compiler|config|\.pi|\.hermes)(/|$)|AGENTS|REVIEW|lock|flake|risk|ledger|order|auth|secret|deploy',n,re.I)]
     patch_id=hashlib.sha256(patch).hexdigest()
     (task/'candidate.diff').write_bytes(patch)
@@ -142,7 +170,7 @@ if state['state'] not in ('review_required','accepted'): stop('check required')
 unchanged()
 digest,paths,patch=candidate()
 if digest!=state['sha256'] or hashlib.sha256(patch).hexdigest()!=state['patch_sha256'] or patch!=(task/'candidate.diff').read_bytes(): stop('review invalidated by changes')
-gate(mode,'--evidence')
+if gate(mode,'--evidence').split()[-1]!=digest: stop('wrong evidence digest')
 if a.action=='review':
     if state['state']!='review_required' or a.expect!=digest: stop('wrong review target')
     if not a.reviewer.strip() or a.reviewer.strip().casefold()==state['author'].casefold() or not a.reference.strip(): stop('distinct reviewer and decision reference required')
@@ -151,5 +179,11 @@ if a.action=='review':
 if state['state']!='accepted': stop('independent review outstanding')
 unchanged()
 out=task/(state['patch_sha256']+'.patch')
-with out.open('xb') as f: f.write(patch)
+with tempfile.TemporaryDirectory(dir=task) as td:
+    tmp=P(td)/'complete'
+    tmp.write_bytes(patch)
+    if hashlib.sha256(tmp.read_bytes()).hexdigest()!=state['patch_sha256']: stop('artifact digest mismatch')
+    try: os.link(tmp,out)
+    except FileExistsError: pass
+    if out.is_symlink() or not out.is_file() or out.read_bytes()!=patch: stop('conflicting artifact')
 state['state']='exported';state['export']=str(out);save(manifest,state);event('exported');output(state)
