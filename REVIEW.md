@@ -1,0 +1,1 @@
+Check host selection, repeatability, preservation of user edits and rollback. Require affected platform CI before claiming portability. Independently review any change to checks, pins or activation paths; cite file, line and reproducer. Distinguish build evidence from live verification.

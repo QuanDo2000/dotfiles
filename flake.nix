@@ -87,6 +87,21 @@
       packages.x86_64-linux.obsidian-headless = linuxPkgs.obsidian-headless;
       packages.x86_64-linux.rex = rex-linux.packages.x86_64-linux.rex;
       packages.x86_64-linux.nodejs = linuxPkgs.nodejs;
+      # Host-native Arch tools: retain the system Python and Bubblewrap paths.
+      packages.x86_64-linux.agent-tools = linuxPkgs.runCommand "quanarch-agent-tools" {
+        dontFixup = true;
+      } ''
+        install -Dm755 ${./config/arch-server/agent-gate} "$out/bin/agent-gate"
+        install -Dm755 ${./config/arch-server/agent-review} "$out/bin/agent-review"
+        install -Dm755 ${./config/arch-server/agent-flow} "$out/bin/agent-flow"
+        install -Dm644 ${./config/arch-server/pi-verify.js} "$out/share/pi-verify/index.js"
+        install -Dm755 ${./config/arch-server/agent-health} "$out/bin/agent-health"
+        substituteInPlace "$out/bin/agent-health" --replace-fail '@yaml_site@' '${linuxPkgs.python3Packages.pyyaml}/${linuxPkgs.python3.sitePackages}'
+        install -Dm644 ${./config/arch-server/quanarch-verify/plugin.yaml} "$out/share/quanarch-verify/plugin.yaml"
+        install -Dm644 ${./config/arch-server/quanarch-verify/__init__.py} "$out/share/quanarch-verify/__init__.py"
+        install -Dm755 ${./config/arch-server/agent-pre-commit} "$out/share/agent-tools/pre-commit"
+        install -Dm755 ${./config/arch-server/agent-pre-push} "$out/share/agent-tools/q0-pre-push"
+      '';
       packages.x86_64-linux.pi-agent = linuxPkgs.pi-agent;
       packages.x86_64-linux.pi-extensions = linuxPkgs.pi-extensions;
       packages.x86_64-linux.prefetch-npm-deps = linuxPkgs.prefetch-npm-deps;

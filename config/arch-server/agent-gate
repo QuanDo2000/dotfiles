@@ -1,0 +1,217 @@
+#!/usr/bin/python3 -I
+"""QuanArch offline project gate. No host execution fallback."""
+import argparse, hashlib, os, pathlib, subprocess, tempfile, sys, stat
+P=pathlib.Path
+home=P.home()
+gate_id=hashlib.sha256(P(__file__).read_bytes()).hexdigest()
+roots={'dotfiles':home/'dotfiles','q0':home/'Documents/systems-language','trading':home/'Documents/ai-trading'}
+p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('project',choices=roots)
+g=p.add_mutually_exclusive_group(required=True)
+for flag in ('quick','full','research','engineering','probe','fingerprint','inputs'): g.add_argument('--'+flag,action='store_true')
+g.add_argument('--seed',metavar='TASK_ID',help='Export source-only baseline to a fresh private task')
+p.add_argument('--staged',action='store_true')
+p.add_argument('--revision',help='Q0 full check of an exact local commit for pre-push')
+p.add_argument('--evidence',action='store_true',help='Check recent working-tree evidence without running tests')
+p.add_argument('cmd',nargs='*')
+args=sys.argv[1:]
+i=args.index('--') if '--' in args else len(args)
+a=p.parse_args(args[:i]); a.cmd+=args[i+1:]
+if bool(a.cmd)!=bool(a.research or a.engineering): p.error('only research/engineering take a command; use -- before it')
+if a.full and a.project=='dotfiles': p.error('Full Nix/platform checks require the existing CI environment; no host fallback')
+root=roots[a.project]
+if a.revision is not None:
+    import re
+    if not re.fullmatch('[0-9a-f]{40}',a.revision) or a.project!='q0' or not a.full or a.staged or a.evidence:
+        p.error('--revision needs q0 --full and a full commit ID')
+env={'PATH':'/usr/bin','HOME':'/tmp','LANG':'C.UTF-8','TMPDIR':'/tmp','PYTHONDONTWRITEBYTECODE':'1','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null'}
+trading_sources='''papertrade.py tests/test_cli.py research_review/ledger.py research_review/test_ledger.py
+watch/combined-watch.py watch/long-call-watch.py watch/paper_positions.py watch/paper_trial.py
+watch/test_combined_watch.py watch/test_long_call_watch.py watch/test_paper_positions.py watch/test_paper_trial.py'''.split()
+def inventory():
+    paths={'scripts/check.sh'} | {n for n in ('AGENTS.md','REVIEW.md') if (root/n).is_file()}
+    if a.project=='trading':
+        paths.update(trading_sources)
+    else:
+        names=subprocess.check_output(['/usr/bin/git','-c','core.fsmonitor=false','ls-files','-z','--cached','--others','--exclude-standard'],cwd=root,env=env).decode().split('\0')
+        paths.update(n for n in names if n and (root/n).exists())
+    return sorted(paths)
+if a.inputs:
+    import json
+    print(json.dumps(inventory()))
+    sys.exit(0)
+MAX_FILE=16*1024**2
+MAX_TOTAL=128*1024**2
+def snapshot(dest=None):
+    total=0
+    digest=hashlib.sha256()
+    for n in inventory():
+        f=root/n
+        if f.is_absolute() and (not f.is_relative_to(root) or '..' in f.parts or f.parent.resolve()!=f.parent): raise ValueError(n)
+        if f.name.startswith('.env') or f.suffix in ('.key','.pem','.db','.sqlite','.p12') or '.git' in P(n).parts: raise ValueError('disallowed input: '+n)
+        out=dest/n if dest else None
+        if out: out.parent.mkdir(parents=True,exist_ok=True)
+        if n=='examples/std' and f.is_symlink() and os.readlink(f)=='../std':
+            if out: out.symlink_to('../std')
+            data=b'../std'; mode=0o120777
+        else:
+            mode=f.lstat().st_mode
+            if not stat.S_ISREG(mode): raise ValueError('not regular: '+n)
+            with open(f,'rb',opener=lambda path,flags: os.open(path,flags|os.O_NOFOLLOW)) as h: data=h.read(MAX_FILE+1)
+            total+=len(data)
+            if len(data)>MAX_FILE or total>MAX_TOTAL: sys.exit('Snapshot size limit exceeded')
+            if out: out.write_bytes(data);out.chmod(0o755 if mode&0o111 else 0o644)
+        digest.update(os.fsencode(n)+b'\0'+str(mode).encode()+b'\0'+hashlib.sha256(data).digest())
+    return digest.hexdigest()
+PINS={'q0':'df22fc9efa11bab16aad5985ffbf706bdc3d2befb3a6ac83afd18ad376be4e16',
+      'dotfiles':'f35c29d9ac61c031c77c881319b486a7ce06e7219fe1bb192a8221202f1fbe5f',
+      'trading':'45925b41dfa51b1644f15758ccbff143b8f10ce081463655732be0f231bb32e8'}
+def staged(dest=None):
+    # Read blobs, not a checkout: no filters, smudges, user hooks or live .git in guest.
+    git_env=env.copy()
+    if os.environ.get('GIT_INDEX_FILE'):
+        git_env['GIT_INDEX_FILE']=str(P(os.environ['GIT_INDEX_FILE']).absolute())
+    def git(*args, data=None):
+        return subprocess.check_output(['/usr/bin/git','--no-replace-objects','-c','core.fsmonitor=false',*args],input=data,cwd=root,env=git_env,timeout=30)
+    # Let Git omit intent-to-add entries. Keep cache-tree writes and objects private.
+    import shutil
+    if a.revision:
+        if git('cat-file','-t',a.revision).strip()!=b'commit': sys.exit('Expected a commit')
+        index=git('ls-tree','-r','-z',a.revision)
+    else:
+        current=P(os.fsdecode(git('rev-parse','--path-format=absolute','--git-path','index').rstrip(b'\n')))
+        objects=git('rev-parse','--path-format=absolute','--git-path','objects').decode().strip()
+        if current.stat().st_size>MAX_FILE: sys.exit('Index too large')
+        with tempfile.TemporaryDirectory(dir=tmp) as private:
+            scratch=P(private)
+            shutil.copyfile(current,scratch/'index')
+            (scratch/'objects').mkdir()
+            git_env.update(GIT_INDEX_FILE=str(scratch/'index'),GIT_OBJECT_DIRECTORY=str(scratch/'objects'),GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
+            tree=git('write-tree').decode().strip()
+            index=git('ls-tree','-r','-z',tree)
+    git_env=env.copy()
+    if index.count(b'\0')>10000: sys.exit('Too many staged files')
+    digest=hashlib.sha256(index)
+    pending=[]
+    for entry in index.split(b'\0')[:-1]:
+        meta,name=entry.split(b'\t',1)
+        mode,kind,oid=meta.split()
+        path=P(os.fsdecode(name))
+        if kind!=b'blob' or path.is_absolute() or '..' in path.parts or '.git' in path.parts:
+            sys.exit('Invalid or conflicted index')
+        if path.name.startswith('.env') or path.suffix in ('.key','.pem','.p12','.db','.sqlite'):
+            sys.exit('Disallowed staged input')
+        if mode==b'120000' and str(path)=='examples/std' and oid==b'6ef7545da47b9b595dcbd78d64f18475169852a8':
+            if dest:
+                (dest/path).parent.mkdir(parents=True,exist_ok=True)
+                (dest/path).symlink_to('../std')
+            continue
+        if mode not in (b'100644',b'100755'): sys.exit('Unsupported staged file mode')
+        pending.append((path,mode,oid))
+    if not pending: sys.exit('Empty index')
+    # Q0 may not have versioned its new harness yet. Trust only the reviewed bytes.
+    check=P('scripts/check.sh')
+    if not any(path==check for path,_,_ in pending):
+        if a.revision or a.project!='q0' or git('ls-tree','HEAD','--',str(check)): sys.exit('Check script missing from index')
+        runner=root/check
+        if runner.resolve()!=runner: sys.exit('Unexpected runner path')
+        if not runner.is_file() or runner.stat().st_size>MAX_FILE: sys.exit('Unexpected runner')
+        data=runner.read_bytes()
+        if hashlib.sha256(data).hexdigest()!=PINS[a.project]: sys.exit('Unreviewed fallback runner')
+        digest.update(data)
+        if dest:
+            (dest/check).parent.mkdir(parents=True,exist_ok=True)
+            (dest/check).write_bytes(data)
+    if dest:
+        sizes=git('cat-file','--batch-check=%(objectsize)',data=b''.join(oid+b'\n' for _,_,oid in pending))
+        sizes=list(map(int,sizes.splitlines()))
+        if max(sizes)>MAX_FILE or sum(sizes)>MAX_TOTAL: sys.exit('Staged size limit exceeded')
+        for (path,mode,oid),size in zip(pending,sizes,strict=True):
+            data=git('cat-file','blob',oid)
+            if len(data)!=size: sys.exit('Unexpected blob size')
+            if path==check and hashlib.sha256(data).hexdigest()!=PINS[a.project]:
+                sys.exit('Check runner changed: review and update the gate pin')
+            out=dest/path
+            out.parent.mkdir(parents=True,exist_ok=True)
+            out.write_bytes(data)
+            out.chmod(0o755 if mode==b'100755' else 0o644)
+    return digest.hexdigest()
+
+if a.seed or a.fingerprint:
+    if a.evidence or a.staged: p.error('Baseline capture is for working inputs only')
+    dest=None
+    if a.seed:
+        import re
+        if not re.fullmatch('[a-f0-9]{24}',a.seed): p.error('Invalid task identifier')
+        store=home/'.local/state/agent-flow'
+        for d in (store,store/a.seed,store/a.seed/'home'):
+            if not d.is_dir() or d.resolve()!=d or d.stat().st_mode & 0o077 or d.stat().st_uid!=os.getuid():
+                sys.exit('Expected existing private task directories')
+        os.umask(0o077)
+        dest=store/a.seed/'home'/root.relative_to(home)
+        if dest.resolve()!=dest: sys.exit('Unexpected task location')
+        dest.mkdir(mode=0o700,parents=True,exist_ok=False)
+    digest=snapshot(dest)
+    if dest and digest!=snapshot(): sys.exit('Source changed while capturing baseline')
+    print(digest)
+    sys.exit(0)
+if a.evidence:
+    import json,time
+    if a.staged or not (a.quick or a.full): p.error('Use --evidence with working --quick or --full')
+    current=snapshot()
+    expected=gate_id
+    allowed={'full'} if a.full else {'quick','full'}
+    folder=home/'.local/state/agent-gate'
+    for record in sorted(folder.glob('*.json'),reverse=True)[:256]:
+        if record.is_symlink() or record.stat().st_size>4096: sys.exit('Invalid receipt')
+        row=json.loads(record.read_bytes())
+        if row['project']!=a.project or row['scope']!='working': continue
+        if not 0<=time.time_ns()-row['time_ns']<=3600*10**9: break
+        if not row['accepted'] or row['exit']!=0 or row['drift'] or row['sha256']!=current or row['gate']!=expected: break
+        if row['mode'] in allowed:
+            print('CURRENT',a.project,row['mode'],current)
+            sys.exit(0)
+    sys.exit('No current passing working-tree receipt')
+if a.revision: snapshot=staged
+if a.staged:
+    if not a.quick or a.project=='trading': p.error('--staged requires dotfiles or q0 --quick')
+    if P.cwd()!=root: p.error('Run from the primary repository root')
+    snapshot=staged
+with tempfile.TemporaryDirectory(dir=home/'.hermes/cache/scratch',prefix='gate-') as tmp:
+    if a.project=='trading': print('Selected sources:', *inventory(),flush=True)
+    src=P(tmp)/'src';src.mkdir();before=snapshot(src)
+    if a.quick or a.full:
+        if hashlib.sha256((src/'scripts/check.sh').read_bytes()).hexdigest()!=PINS[a.project]:
+            sys.exit('Check runner changed: review and update the gate pin')
+    print(a.project,'snapshot',before,flush=True)
+    cmd=['/usr/bin/bwrap','--unshare-all','--unshare-user','--unshare-net','--die-with-parent','--new-session','--disable-userns','--cap-drop','ALL','--ro-bind','/usr','/usr','--tmpfs','/usr/local','--symlink','usr/bin','/bin','--symlink','usr/lib','/lib','--symlink','usr/lib','/lib64','--proc','/proc','--dev','/dev','--tmpfs','/tmp','--ro-bind',str(src),'/input','--chdir','/input']
+    if a.project=='dotfiles':
+        package=(home/'.nix-profile/bin/nvim').resolve(strict=True).parent.parent
+        if package.parent!=P('/nix/store'): sys.exit('Expected Nix Neovim')
+        for item in subprocess.check_output(['/nix/var/nix/profiles/default/bin/nix-store','-qR',str(package)],text=True,env={'PATH':str(home/'.nix-profile/bin')+':/usr/bin','HOME':str(home)}).splitlines():
+            if P(item).parent!=P('/nix/store'): sys.exit('unexpected closure')
+            cmd+=['--ro-bind',item,item]
+        env['PATH']+=':'+str(package/'bin')
+    if a.probe:
+        run=['bash','-ec','test ! -e /home/quando && test ! -e /run/docker.sock && test ! -e /run/user && test -z "${GATE_CANARY:-}" || exit 1; ! touch /input/.probe 2>/dev/null || exit 1; test "$(cat /proc/self/net/dev | wc -l)" -le 3; echo isolation-probe-ok']
+    elif a.research or a.engineering: run=a.cmd
+    else: run=['bash','scripts/check.sh','--full' if a.full else '--quick']
+    if not (a.research or a.probe):
+        cmd+=['--tmpfs','/work'];run=['bash','-ec','cp -a /input/. /work/; cd /work; git init -q; git add -f .; exec "$@"','gate',*run]
+    limit=1800 if a.full else 300
+    scope=['/usr/bin/systemd-run','--user','--scope','--quiet','-p','MemoryMax=2G','-p','MemorySwapMax=0','-p','TasksMax=128','-p','CPUQuota=200%','-p',f'RuntimeMaxSec={limit}','/usr/bin/env','-i',*(f'{k}={v}' for k,v in env.items())]
+    status=subprocess.run(scope+cmd+['--',*run],stdin=subprocess.DEVNULL,timeout=limit+10).returncode
+    drift=before!=snapshot() or gate_id!=hashlib.sha256(P(__file__).read_bytes()).hexdigest()
+    if a.quick or a.full:
+        import json,time
+        folder=home/'.local/state/agent-gate'
+        folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+        event=dict(project=a.project,scope='revision' if a.revision else 'index' if a.staged else 'working',sha256=before,revision=a.revision,
+                   mode='full' if a.full else 'quick',exit=status,drift=drift,accepted=not (status or drift),
+                   gate=gate_id,time_ns=time.time_ns())
+        with tempfile.NamedTemporaryFile('w',dir=folder,delete=False) as record:
+            json.dump(event,record,sort_keys=True)
+        os.replace(record.name,folder/(str(event['time_ns'])+'-'+str(os.getpid())+'.json'))
+    if status: sys.exit(status if status>0 else 1)
+    if drift: sys.exit('Inputs changed during run; result rejected')
+    print('PASS',a.project,'full' if a.full else 'quick' if a.quick else 'isolated command only',before)

@@ -37,6 +37,12 @@ jobs:
       - name: Test the README Unix installer
         shell: bash
         run: bash ./tests/bash/runner.sh test_readme_install.sh
+      # Required CI requires this job even when platform suites are skipped.
+      - name: Test offline agent verification
+        shell: bash
+        run: |
+          python3 -B ./tests/ai/agent-ci.py
+          node ./tests/ai/agent-ci-pi.mjs
       - name: Decide whether macOS and Windows are required
         id: plan
         shell: bash

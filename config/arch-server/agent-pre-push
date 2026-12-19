@@ -1,0 +1,13 @@
+#!/bin/sh
+# Q0 local full check. Test the published tip rather than an active checkout.
+set -eu
+while read -r local_ref local_oid remote_ref remote_oid; do
+    case "$remote_ref" in
+        refs/heads/main|refs/heads/master)
+            case "$local_oid" in
+                0000000000000000000000000000000000000000) echo 'Refusing default branch deletion' >&2; exit 1 ;;
+            esac
+            "$HOME/.local/bin/agent-gate" q0 --full --revision "$local_oid" </dev/null >&2
+            ;;
+    esac
+done

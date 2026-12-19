@@ -1,0 +1,41 @@
+#!/usr/bin/python3 -I
+"""Build a local independent-review request, never an approval."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+HOME = Path.home()
+PROJECTS = {
+    'q0': ('Documents/systems-language', 'full', 'compiler parity, bootstrap integrity, diagnostics and promotion boundaries'),
+    'trading': ('Documents/ai-trading', 'full', 'paper-only controls, replay safety, ledger integrity and lookahead'),
+    'dotfiles': ('dotfiles', 'quick', 'activation scope, rollback, user data, pins and platform compatibility'),
+}
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('project', choices=PROJECTS)
+parser.add_argument('--expect', help='reject if evidence no longer matches this SHA-256')
+args = parser.parse_args()
+relative, mode, focus = PROJECTS[args.project]
+root = HOME / relative
+command = [str(Path(__file__).resolve().with_name('agent-gate')), args.project, '--'+mode, '--evidence']
+try:
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+except (OSError, subprocess.TimeoutExpired):
+    sys.exit('Review blocked: evidence tool unavailable')
+match = re.fullmatch(r'CURRENT (\w+) (quick|full) ([0-9a-f]{64})\n?', result.stdout)
+if result.returncode or not match or match[1] != args.project or match[2] != mode:
+    sys.exit(f'Review blocked: run agent-gate {args.project} --{mode} on the current inputs')
+digest = match[3]
+if args.expect is not None and args.expect != digest:
+    sys.exit('Review blocked: input identity changed')
+if not (root/'REVIEW.md').is_file():
+    sys.exit('Review blocked: missing REVIEW.md')
+print(json.dumps({
+    'state': 'independent review required', 'project': args.project,
+    'scope': 'working inputs, not staged changes', 'sha256': digest, 'suite': mode,
+    'root': str(root), 'criteria': 'REVIEW.md', 'focus': focus,
+    'instructions': 'Read-only. Inspect the task diff including new files and changed tests. Compare with original acceptance criteria. Report severity, path:line, reproducer, untested scope and verdict. Do not deploy, sign off on your own edits, or treat a test pass as review.',
+    'recheck': f'agent-review {args.project} --expect {digest}',
+}, indent=2))

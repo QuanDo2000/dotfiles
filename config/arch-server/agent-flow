@@ -1,0 +1,189 @@
+#!/usr/bin/python3 -I
+"""QuanArch private worktrees and review-bound handoff. Never applies a patch."""
+import argparse, collections, fcntl, hashlib, json, os, pathlib, re, secrets, shutil, subprocess, sys, tempfile, time
+P = pathlib.Path
+os.umask(0o077)
+home = P.home()
+store = home / '.local/state/agent-flow'
+store.mkdir(exist_ok=True, parents=True)
+if store.resolve()!=store or store.stat().st_mode & 0o077:
+    sys.exit('Expected a private task directory')
+bin_dir = P(__file__).resolve().parent
+projects = {'dotfiles':'dotfiles','q0':'Documents/systems-language','trading':'Documents/ai-trading'}
+parser = argparse.ArgumentParser(description=__doc__)
+subs = parser.add_subparsers(dest='action',required=True)
+start = subs.add_parser('start')
+start.add_argument('project', choices=projects)
+start.add_argument('--goal', required=True)
+start.add_argument('--author', required=True)
+for op in ('check','review','export','clean','status'):
+    sub = subs.add_parser(op)
+    sub.add_argument('task')
+    if op=='review':
+        sub.add_argument('--reviewer',required=True)
+        sub.add_argument('--expect',required=True)
+        sub.add_argument('--verdict',choices=['accept','reject'],required=True)
+        sub.add_argument('--reference',required=True,help='Independent review transcript or decision identifier')
+subs.add_parser('metrics')
+a = parser.parse_args()
+
+def output(row): print(json.dumps(row,sort_keys=True))
+def stop(reason): sys.exit('Blocked: '+reason)
+def read(path): return json.loads(path.read_bytes())
+def save(path, row):
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as f:
+        json.dump(row,f,sort_keys=True)
+    os.replace(f.name,path)
+
+if a.action=='metrics':
+    counts=collections.Counter()
+    for events in store.glob('*/events.jsonl'):
+        for line in events.read_text().splitlines():
+            counts[json.loads(line)['event']]+=1
+    gates=collections.Counter()
+    for receipt in (home/'.local/state/agent-gate').glob('*.json'):
+        r=read(receipt)
+        gates['drift' if r['drift'] else 'passed' if r['accepted'] else 'failed']+=1
+    output({'workflow_events':dict(counts),'primary_receipts':dict(gates)})
+    sys.exit()
+
+key=secrets.token_hex(12) if a.action=='start' else a.task
+if not re.fullmatch('[0-9a-f]{24}',key): stop('invalid task ID')
+task=store/key
+if a.action=='start': task.mkdir()
+if not task.is_dir() or task.resolve()!=task: stop('unknown task')
+lock=(task/'lock').open('a')
+fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+manifest=task/'task.json'
+state={} if a.action=='start' else read(manifest)
+project=a.project if a.action=='start' else state['project']
+private=task/'home'
+work=private/projects[project]
+mode='--quick' if project=='dotfiles' else '--full'
+base_env={'HOME':str(private),'PATH':'/usr/bin','LANG':'C.UTF-8','GIT_CONFIG_NOSYSTEM':'1'}
+for name in ('XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS'):
+    if name in os.environ: base_env[name]=os.environ[name]
+
+def event(label,**details):
+    with (task/'events.jsonl').open('a') as f:
+        f.write(json.dumps({'event':label,'at':time.time_ns(),**details})+'\n')
+
+def gate(*args, primary=False):
+    return subprocess.check_output([bin_dir/'agent-gate',project,*args], env=dict(base_env, HOME=str(home if primary else private)),text=True,timeout=30).strip()
+
+def git(*args,env=None):
+    return subprocess.check_output(['/usr/bin/git','--no-replace-objects','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','core.autocrlf=false',*args],cwd=work,env=env or base_env,timeout=60)
+
+def verify_index(env,expected):
+    digest=hashlib.sha256()
+    for item in git('ls-files','--stage','-z',env=env).split(b'\0')[:-1]:
+        meta,name=item.split(b'\t',1)
+        kind,oid,stage=meta.split()
+        path=work/os.fsdecode(name)
+        mode=path.lstat().st_mode
+        if path.is_symlink():
+            data=os.fsencode(os.readlink(path)); target=b'120000'
+        elif path.is_file():
+            data=path.read_bytes(); target=b'100755' if mode&0o111 else b'100644'
+        else: stop('unsupported index entry')
+        blob=hashlib.sha1(b'blob %d\0'%len(data)+data).hexdigest().encode()
+        if stage!=b'0' or kind!=target or blob!=oid: stop('Git transformed input: '+str(path))
+        digest.update(name+b'\0'+str(mode).encode()+b'\0'+hashlib.sha256(data).digest())
+    if digest.hexdigest()!=expected: stop('index differs from gate inventory')
+
+if a.action=='start':
+    if not a.goal.strip() or not a.author.strip(): stop('provide criteria and author')
+    (private/'.hermes/cache/scratch').mkdir(parents=True)
+    if project=='dotfiles':
+        (private/'.nix-profile/bin').mkdir(parents=True)
+        (private/'.nix-profile/bin/nvim').symlink_to((home/'.nix-profile/bin/nvim').resolve(strict=True))
+    baseline=gate('--seed',key,primary=True)
+    git('init','-q','--separate-git-dir',str(task/'repo'))
+    git('add','-f','--','.')
+    verify_index(base_env,gate('--fingerprint'))
+    git('-c','user.name=Local snapshot','-c','user.email=snapshot@localhost','commit','-qm','Private source baseline')
+    state=dict(id=key,project=project,work=str(work),author=a.author.strip(),goal=a.goal.strip(),baseline=baseline,initial=gate('--fingerprint'),
+               origin=git('rev-parse','HEAD').decode().strip(),state='editing',failures=0,format=2)
+    save(manifest,state);event('started');output(state);sys.exit()
+if a.action=='status': output(state);sys.exit()
+if state['state']=='closed' or work.resolve()!=work or not work.is_dir(): stop('not an active worktree')
+if (work/'.git').is_symlink() or (work/'.git').read_text().strip()!='gitdir: '+str(task/'repo'): stop('unexpected git directory')
+if git('rev-parse','HEAD').decode().strip()!=state['origin']: stop('task HEAD changed; retain for manual reconciliation')
+if a.action=='clean':
+    if gate('--fingerprint')!=state['initial']: stop('worktree not pristine; retain changes')
+    if git('status','--porcelain','--untracked-files=all','--ignored') or git('stash','list'):
+        stop('worktree not pristine; preserve edits and ignored files')
+    if git('rev-list','--all','--count').strip()!=b'1': stop('additional history')
+    # Retire the checkout by renaming, so even a racing edit can be recovered.
+    work.rename(task/'retired');state['state']='closed';save(manifest,state);event('closed');output(state);sys.exit()
+
+def candidate():
+    if state.get('format')!=2: stop('legacy baseline; transplant to fresh task')
+    if git('ls-files','--others','--ignored','--exclude-standard','-z'): stop('ignored files present; verify scope')
+    before=gate('--fingerprint')
+    with tempfile.TemporaryDirectory(dir=task) as td:
+        env=dict(base_env,GIT_INDEX_FILE=str(P(td)/'index'))
+        git('read-tree',state['origin'],env=env)
+        git('add','-A','--','.',env=env)
+        def diff(*args): return git('diff','--cached','--no-ext-diff','--no-textconv','--no-renames',*args,state['origin'],'--',env=env)
+        paths=[os.fsdecode(x) for x in diff('--name-only','-z').split(b'\0') if x]
+        if project=='trading':
+            selected=set(json.loads(gate('--inputs')))
+            if set(paths)-selected: stop('outside trading source filter')
+        verify_index(env,before)
+        patch=diff('--binary','--full-index')
+        tree=git('write-tree',env=env)
+        git('read-tree',state['origin'],env=env)
+        if patch:
+            trial=P(td)/'trial.diff';trial.write_bytes(patch)
+            git('apply','--cached','--whitespace=nowarn',str(trial),env=env)
+        if git('write-tree',env=env)!=tree: stop('patch reconstruction mismatch')
+    if before!=gate('--fingerprint'): stop('input drift')
+    return before,paths,patch
+
+def unchanged():
+    if gate('--fingerprint',primary=True)!=state['baseline']:
+        event('baseline_drift');stop('primary changed; reconcile before handoff')
+
+if a.action=='check':
+    unchanged()
+    if state['failures']>=3: stop('three failed attempts; retain evidence and start a new task after diagnosis')
+    state['state']='checking';state.pop('review',None);save(manifest,state)
+    digest,paths,patch=candidate()
+    if not paths: stop('no changes to verify')
+    started=time.monotonic()
+    rc=subprocess.run([bin_dir/'agent-gate',project,mode],env=base_env,stdout=sys.stderr).returncode
+    elapsed=round(time.monotonic()-started,2)
+    if rc or candidate()!=(digest,paths,patch):
+        state['failures']+=1;state['state']='failed';save(manifest,state);event('failed',seconds=elapsed);stop('failed or changed inputs')
+    if gate(mode,'--evidence').split()[-1]!=digest: stop('wrong evidence digest')
+    unchanged()
+    risky=[n for n in paths if re.search(r'(^|/)(tests?|scripts|\.github|bootstrap|compiler|config|\.pi|\.hermes)(/|$)|AGENTS|REVIEW|lock|flake|risk|ledger|order|auth|secret|deploy',n,re.I)]
+    patch_id=hashlib.sha256(patch).hexdigest()
+    (task/'candidate.diff').write_bytes(patch)
+    state.update(state='review_required',sha256=digest,paths=paths,patch_sha256=patch_id,sensitive=risky,
+                 review_path=str(task/'candidate.diff'),suite=mode,failures=0,
+                 route='specialist' if risky or project=='trading' else 'peer')
+    save(manifest,state);event('verified',seconds=elapsed,route=state['route']);output(state);sys.exit()
+
+if state['state'] not in ('review_required','accepted'): stop('check required')
+unchanged()
+digest,paths,patch=candidate()
+if digest!=state['sha256'] or hashlib.sha256(patch).hexdigest()!=state['patch_sha256'] or patch!=(task/'candidate.diff').read_bytes(): stop('review invalidated by changes')
+if gate(mode,'--evidence').split()[-1]!=digest: stop('wrong evidence digest')
+if a.action=='review':
+    if state['state']!='review_required' or a.expect!=digest: stop('wrong review target')
+    if not a.reviewer.strip() or a.reviewer.strip().casefold()==state['author'].casefold() or not a.reference.strip(): stop('distinct reviewer and decision reference required')
+    state.update(state='accepted' if a.verdict=='accept' else 'rejected',review={'by':a.reviewer,'reference':a.reference,'verdict':a.verdict})
+    save(manifest,state);event(state['state']);output(state);sys.exit()
+if state['state']!='accepted': stop('independent review outstanding')
+unchanged()
+out=task/(state['patch_sha256']+'.patch')
+with tempfile.TemporaryDirectory(dir=task) as td:
+    tmp=P(td)/'complete'
+    tmp.write_bytes(patch)
+    if hashlib.sha256(tmp.read_bytes()).hexdigest()!=state['patch_sha256']: stop('artifact digest mismatch')
+    try: os.link(tmp,out)
+    except FileExistsError: pass
+    if out.is_symlink() or not out.is_file() or out.read_bytes()!=patch: stop('conflicting artifact')
+state['state']='exported';state['export']=str(out);save(manifest,state);event('exported');output(state)
