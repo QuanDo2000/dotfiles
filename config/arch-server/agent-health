@@ -1,0 +1,35 @@
+#!/usr/bin/python3 -I
+"""Read-only QuanArch baseline. No restart, scheduler replay or account queries."""
+import json, subprocess, time, pathlib, urllib.request, sys
+home=pathlib.Path.home()
+errors=[]
+def check(label,probe):
+    try: ok=bool(probe())
+    except Exception as e: ok=False;label+=' ('+type(e).__name__+')'
+    print('OK' if ok else 'FAIL',label)
+    if not ok: errors.append(label)
+def cmd(*args): return subprocess.check_output(args,timeout=8,text=True,stderr=subprocess.DEVNULL).strip()
+def get(url):
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url,timeout=5) as r:
+        if r.status!=200 or r.url!=url: raise ValueError('unexpected HTTP result')
+        return r.read(65536)
+check('storage mounted',lambda:(home.parent.parent/'mnt/storage').is_mount())
+for unit in ('hermes-gateway','ai-trading-dashboard','ai-trading-tailview'):
+    check(unit,lambda:cmd('/usr/bin/systemctl','--user','is-active',unit)=='active')
+check('scheduler heartbeat < 5 minutes',lambda:0<=time.time()-(home/'.hermes/cron/ticker_heartbeat').stat().st_mtime<300)
+check('job definitions parse',lambda:bool(json.loads((home/'.hermes/cron/jobs.json').read_text())['jobs']))
+sys.path.insert(0,'@yaml_site@')
+import yaml
+try:
+    cfg=yaml.safe_load((home/'.hermes/config.yaml').read_text())
+except (OSError,yaml.YAMLError):
+    sys.exit('Cannot parse saved policy')
+check('saved approval mode: manual',lambda:cfg['approvals']['mode']=='manual')
+check('Forgejo health',lambda:json.loads(get('http://192.168.1.200:3000/api/healthz'))['status']=='pass')
+check('dashboard local HTML',lambda:b'<html' in get('http://127.0.0.1:8765/').lower())
+check('core containers running',lambda:set('forgejo qbittorrent protonvpn sonarr radarr lidarr prowlarr'.split())<=set(cmd('/usr/bin/docker','ps','--format','{{.Names}}').splitlines()))
+rules=cfg.get('command_allowlist')
+if not isinstance(rules,list): sys.exit('Missing or invalid saved approval list')
+print('REVIEW' if rules else 'OK','saved permanent approvals:',len(rules),'(not a runtime test)')
+if rules and '--policy' in sys.argv: errors.append('permanent approvals')
+sys.exit(int(bool(errors)))

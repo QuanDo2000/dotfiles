@@ -1,0 +1,6 @@
+name: quanarch-verify
+version: "1.0.0"
+description: "Check local project receipts before ending Hermes coding turns. Does not run project tests itself."
+author: QuanArch
+provides_hooks:
+  - pre_verify

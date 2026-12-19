@@ -44,6 +44,10 @@ plan_job = jobs["platform-plan"]
 assert plan_job["runs-on"] == "ubuntu-latest"
 assert any(step.get("run") == "bash ./tests/bash/runner.sh test_readme_install.sh" and "if" not in step
            for step in plan_job["steps"])
+agent_checks = next(step for step in plan_job["steps"] if step.get("name") == "Test offline agent verification")
+assert "if" not in agent_checks and "continue-on-error" not in agent_checks
+assert agent_checks["shell"] == "bash"
+assert {"python3 -B ./tests/ai/agent-ci.py", "node ./tests/ai/agent-ci-pi.mjs"} <= set(agent_checks["run"].splitlines())
 for job, output in (("bash-macos", "run_macos"), ("powershell", "run_windows"), ("nix", "run_nix")):
     assert jobs[job]["needs"] == "platform-plan"
     assert jobs[job]["if"] == "${{ github.event_name == 'schedule' || needs.platform-plan.outputs." + output + " != 'false' }}"

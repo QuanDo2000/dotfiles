@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const [pi, source] = process.argv.slice(2);
+const home = mkdtempSync(join(tmpdir(), 'pi-verification-'));
+const agent = join(home, '.pi/agent');
+const ext = join(agent, 'extensions/quanarch-verify/index.js');
+const env = { HOME: home, PATH: process.env.PATH, TMPDIR: home, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1' };
+try {
+  mkdirSync(join(agent, 'extensions/quanarch-verify'), {recursive:true});
+  mkdirSync(join(home, '.local/bin'), {recursive:true});
+  copyFileSync(resolve(source), ext);
+  const probe = join(home, 'probe.ts');
+  writeFileSync(probe, `import init from ${JSON.stringify(pathToFileURL(ext).href)};
+    export default function(pi) {
+      const hooks = new Map(); init({on: (key,fn) => hooks.set(key,fn)});
+      for (const key of ['agent_before_settle','agent_settled','tool_result']) if (!hooks.has(key)) throw Error(key);
+      console.log('PI_VERIFY_HOOKS_OK');
+    }`);
+  const result = spawnSync(pi, ['--offline','--no-context-files','--no-skills','--no-session','-e',probe,'--list-models','nonexistent-test-model'], {cwd:home,env,timeout:20000,encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/PI_VERIFY_HOOKS_OK/,result.stderr);
+  assert.doesNotMatch(result.stderr,/failed to load|error loading/i);
+  process.env.HOME=home;
+  const hooks=new Map();
+  let builtin=false;
+  const getAllTools=()=>['edit','write'].map(name=>({name,sourceInfo:builtin ? {source:'builtin',path:`builtin:${name}`} : {source:'sdk',path:`<sdk:${name}>`}}));
+  (await import(pathToFileURL(ext).href)).default({on:(key,fn)=>hooks.set(key,fn),getAllTools});
+  const ctx={cwd:join(home,'dotfiles')};
+  const edit=(path,isError=false)=>hooks.get('tool_result')({toolName:'edit',isError,input:{path}},ctx);
+  const finish=(outcome='completed')=>hooks.get('agent_before_settle')({outcome,entries:[{type:'prior'}]},ctx);
+  edit('flake.nix');
+  assert.equal(await finish(),undefined);
+  builtin=true;
+  hooks.get('tool_result')({toolName:'write',isError:false,input:{path:'@~/dotfiles/flake.nix'}},{cwd:home});
+  assert.match((await finish()).entries[1].content,/dotfiles --quick/);
+  hooks.get('agent_settled')();
+  for (const path of ['README.md','../dotfiles-other/file.js','../Documents/ai-trading/state/example.py']) edit(path);
+  edit('flake.nix',true);
+  assert.equal(await finish(),undefined);
+  edit('flake.nix'); edit('~/Documents/ai-trading/watch/example.py'); edit('../Documents/systems-language/compiler/main.q0');
+  assert.equal(await finish('aborted'),undefined);
+  assert.equal(await finish('error'),undefined);
+  for(let i=1;i<=3;i++){
+    const action=await finish(); assert.equal(action.continue,true); assert.equal(action.entries[0].type,'prior');
+    for(const token of [`${i}/3`,'dotfiles --quick','trading --full','q0 --quick']) assert.ok(action.entries[1].content.includes(token));
+  }
+  assert.equal(await finish(),undefined);
+  hooks.get('agent_settled')(); assert.equal(await finish(),undefined);
+  writeFileSync(join(home,'.local/bin/agent-gate'),'#!/bin/sh\n[ "$*" = "trading --full --evidence" ]\n',{mode:0o700});
+  edit('~/Documents/ai-trading/x.py'); assert.equal(await finish(),undefined);
+  edit('flake.nix'); const msg=(await finish()).entries[1].content;
+  assert.match(msg,/dotfiles/); assert.doesNotMatch(msg,/trading/);
+  const controller=new AbortController(); ctx.signal=controller.signal;
+  const pending=finish(); controller.abort(); assert.equal(await pending,undefined);
+  console.log('PASS Pi offline load, scope, errors, abort, bounded continuation, reset and evidence routing');
+} finally { rmSync(home,{recursive:true,force:true}); }

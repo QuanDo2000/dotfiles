@@ -1,0 +1,1 @@
+On QuanArch run `~/.local/bin/agent-gate dotfiles --quick` for an offline smoke test. Elsewhere use `bash scripts/check.sh --quick`. The full `bash scripts/check.sh` requires Nix. Review REVIEW.md before proposing activation. A successful build does not authorize a switch.
