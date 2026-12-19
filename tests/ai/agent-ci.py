@@ -74,6 +74,36 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result.stderr, '', result)
         self.assertEqual(result.stdout, f'CURRENT {project} {mode} {self.row["sha256"]}\n')
 
+    def test_project_feedback(self):
+        store=self.home/'.local/state/agent-flow'
+        store.mkdir(mode=0o700)
+        def fixture(key,project,rows):
+            folder=store/key
+            folder.mkdir()
+            (folder/'task.json').write_text(json.dumps(dict(project=project,state='editing',goal='private-goal')))
+            (folder/'events.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows))
+        key='a'*24
+        fixture(key,'q0',[dict(event='failed'),dict(event='verified'),dict(event='rejected',findings=2),
+                          dict(event='baseline_drift'),dict(event='verified'),dict(event='verified'),dict(event='accepted')])
+        fixture('b'*24,'trading',[dict(event='verified'),dict(event='accepted',findings=0)])
+        fixture('c'*24,'dotfiles',[None,dict(event='verified')])
+        fixture('d'*24,'dotfiles',[dict(event='failed')])
+        (store/('d'*24)/'task.json').unlink()
+        flow=TOOLS/'agent-flow'
+        self.assertNotEqual(self.run_tool(flow,'intervention',key,'--reason','private-goal').returncode,0)
+        self.assertEqual(self.run_tool(flow,'intervention',key,'--reason','correction').returncode,0)
+        result=self.run_tool(flow,'metrics')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn('private-goal',result.stdout)
+        report=json.loads(result.stdout)
+        self.assertEqual(report['unreadable_tasks'],2)
+        self.assertEqual(report['workflow_events']['verified'],5)
+        self.assertEqual(report['workflow_events']['failed'],2)
+        self.assertNotIn('dotfiles',report['feedback_by_project'])
+        self.assertEqual(report['feedback_by_project']['trading']['reviews_missing_count'],0)
+        self.assertEqual(report['feedback_by_project']['q0'],dict(tasks=1,checks=4,failed=1,retries=2,
+            rechecks=1,rejected=1,findings=2,reviews_missing_count=1,interventions_logged={'correction':1},baseline_drift=1))
+
     def test_receipt_identity_and_real_input_drift(self):
         self.expect_rejected(self.evidence())
         self.receipt()

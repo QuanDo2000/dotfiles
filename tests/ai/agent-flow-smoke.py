@@ -41,7 +41,10 @@ with tempfile.TemporaryDirectory(dir=P.home()/'.hermes/cache/scratch') as tmp:
         return invoke('review',key,'--reviewer',author,'--expect',expected,'--reference','test-only','--verdict','accept',error=error)
     review('worker-a',row['sha256'],'distinct reviewer')
     review('reviewer','bad','wrong review target')
-    review('reviewer',row['sha256'])
+    args=('review',key,'--reviewer','reviewer','--expect',row['sha256'],'--reference','test-only','--verdict','accept','--findings')
+    invoke(*args,'-1',error='negative findings count')
+    invoke(*args,'0')
+    assert invoke('metrics')['feedback_by_project']['dotfiles']['reviews_missing_count']==0
     note.write_text('Changed\n');invoke('export',key,error='invalidated');note.write_text('Documentation only\n')
     (repo/'drift').touch();invoke('export',key,error='primary changed');(repo/'drift').unlink()
     diff=P(row['review_path']);artifact=diff.with_name(row['patch_sha256']+'.patch')
