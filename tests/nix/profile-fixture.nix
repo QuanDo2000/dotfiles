@@ -23,6 +23,7 @@ in
   storageGuard = arch.home.activation.checkStorageOffsiteLocalExcludes;
   homePackageContracts = import ./home-package-contracts.nix { inherit flake machine; };
   packageSources = {
+    arch = flake.homeConfigurations."${machine.username}@arch-server".pkgs.pi-extensions.outPath;
     linux = flake.packages.x86_64-linux.pi-extensions.outPath;
     darwin = flake.packages.aarch64-darwin.pi-extensions.outPath;
   };

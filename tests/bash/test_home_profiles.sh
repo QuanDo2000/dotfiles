@@ -26,7 +26,7 @@ _profile_fixture() {
   for group in home nixos nixos-wsl darwin; do
     case "$group" in
       home)
-        projection='{ profiles = { inherit (data.profiles) linux arch-server omarchy; }; inherit (data) storageGuard; packageSources.linux = data.packageSources.linux; __schema = { root = builtins.attrNames data; profiles = builtins.attrNames data.profiles; sources = builtins.attrNames data.packageSources; }; }'
+        projection='{ profiles = { inherit (data.profiles) linux arch-server omarchy; }; inherit (data) storageGuard; packageSources = { inherit (data.packageSources) linux arch; }; __schema = { root = builtins.attrNames data; profiles = builtins.attrNames data.profiles; sources = builtins.attrNames data.packageSources; }; }'
         ;;
       nixos) projection='{ profiles.nixos = data.profiles.nixos; inherit (data) nixosWrappers homePackageContracts; }' ;;
       nixos-wsl) projection='{ profiles.nixos-wsl = data.profiles.nixos-wsl; }' ;;
@@ -44,7 +44,7 @@ _profile_fixture() {
     if (keys == $schema.root and (.profiles | keys? // []) == $schema.profiles and
         (.packageSources | keys? // []) == $schema.sources and
         (.profiles | keys? // []) == ["arch-server", "darwin", "linux", "nixos", "nixos-wsl", "omarchy"] and
-        (.packageSources | keys? // []) == ["darwin", "linux"] and
+        (.packageSources | keys? // []) == ["arch", "darwin", "linux"] and
         has("storageGuard") and has("nixosWrappers")) then . else null end' \
     "$PROFILE_CACHE/pending/home.json" "$PROFILE_CACHE/pending/nixos.json" "$PROFILE_CACHE/pending/nixos-wsl.json" "$PROFILE_CACHE/pending/darwin.json" > "$PROFILE_CACHE/pending/fixture.json" || return
   for profile in linux arch-server nixos nixos-wsl darwin omarchy; do
@@ -193,13 +193,16 @@ test_profile_desktop_units_and_nixos_fuse_wrapper() {
 }
 
 test_evaluated_profile_configures_runtime_files_and_activations() {
-  local nixos_files arch_files activations profile release_id linux_source darwin_source source
+  local nixos_files arch_files activations profile release_id linux_source arch_source darwin_source source
   release_id="$(jq -r .releaseId "$REPO_DIR/packages/pi-extensions-release.json")"
   _profile_fixture
   linux_source="$(jq -r .packageSources.linux "$PROFILE_CACHE/ready/fixture.json")"
+  arch_source="$(jq -er .packageSources.arch "$PROFILE_CACHE/ready/fixture.json")"
+  assert_equals '["26.15.1"]' "$(_profile_summary arch-server | jq -c .nodeVersions)"
   darwin_source="$(jq -r .packageSources.darwin "$PROFILE_CACHE/ready/fixture.json")"
   for profile in linux arch-server nixos darwin; do
     source="$linux_source"
+    [[ "$profile" != arch-server ]] || source="$arch_source"
     [[ "$profile" != darwin ]] || source="$darwin_source"
     assert_equals "$source" "$(_profile_file_meta "$profile" ".pi/agent/locked-extensions/releases/$release_id" | jq -r .source)"
     _test_absent "$(_profile_files "$profile")" '.pi/agent/extensions/fast-mode' '.local/bin/hermes-pi-delegate-fast'
