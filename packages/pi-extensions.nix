@@ -1,4 +1,4 @@
-{ buildNpmPackage, lib, nodejs, pi-agent }:
+{ buildNpmPackage, lib, nodejs, pi-agent, nodeVersion ? null }:
 
 let
   pins = builtins.fromJSON (builtins.readFile ./pi-extensions-release.json);
@@ -6,7 +6,7 @@ let
   lockHash = builtins.hashFile "sha256" (source + "/package-lock.json");
 in
 assert lockHash == pins.releaseId;
-assert nodejs.version == pins.node.version;
+assert nodejs.version == (if nodeVersion == null then pins.node.version else nodeVersion);
 buildNpmPackage {
   pname = "pi-extensions";
   version = builtins.substring 0 12 pins.releaseId;
@@ -26,7 +26,9 @@ buildNpmPackage {
 
   doInstallCheck = true;
   nativeInstallCheckInputs = [ nodejs pi-agent ];
-  installCheckPhase = ''
+  installCheckPhase = lib.optionalString (nodeVersion != null) ''
+    test "$(node -p 'process.versions.modules')" = ${lib.escapeShellArg pins.node.abi}
+  '' + ''
     node - <<'NODE'
 const root = process.env.out;
 const expected = require(`''${root}/package.json`).dependencies;

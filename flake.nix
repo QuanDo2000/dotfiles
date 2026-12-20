@@ -42,6 +42,30 @@
         config.allowUnfree = true;
         inherit overlays;
       };
+      archServerPkgs = linuxPkgs.extend (final: prev: {
+        # Backport nixpkgs 611f667e just for QuanArch until the shared pin catches up.
+        nodejs-slim = prev.nodejs-slim.overrideAttrs (attrs: old: {
+          version = "26.15.1";
+          src = final.fetchurl {
+            url = "https://nodejs.org/dist/v${attrs.version}/node-v${attrs.version}.tar.xz";
+            hash = "sha256-2MVkA//vtlQDNVQesDJho7sQetpvT1eYs5iQ81VW4fc=";
+          };
+          meta = old.meta // {
+            changelog = "https://nodejs.org/en/blog/release/v${attrs.version}";
+          };
+          passthru = old.passthru // {
+            tests = old.passthru.tests // {
+              version = final.testers.testVersion {
+                package = attrs.finalPackage;
+                version = "v${attrs.version}";
+              };
+            };
+          };
+        });
+        nodejs = prev.nodejs.override { inherit (final) nodejs-slim; };
+        # Keep the shared Pi pins intact; validate this server's runtime separately.
+        pi-extensions = final.callPackage ./packages/pi-extensions.nix { nodeVersion = "26.15.1"; };
+      });
       darwinPkgs = import nixpkgs {
         system = "aarch64-darwin";
         config.allowUnfree = true;
@@ -170,7 +194,7 @@
       };
 
       homeConfigurations."${machine.username}@arch-server" = home-manager.lib.homeManagerConfiguration {
-        pkgs = linuxPkgs;
+        pkgs = archServerPkgs;
         extraSpecialArgs = {
           obsidianSync = true;
           googleDriveSync = true;
