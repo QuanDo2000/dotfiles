@@ -4,6 +4,6 @@
   "version": "1.0.7",
   "dependencies": {
     "@tobilu/qmd": "2.9.0",
-    "pi-web-access": "0.48.0"
+    "pi-web-access": "0.49.0"
   }
 }

@@ -50,6 +50,10 @@
             url = "https://nodejs.org/dist/v${attrs.version}/node-v${attrs.version}.tar.xz";
             hash = "sha256-2MVkA//vtlQDNVQesDJho7sQetpvT1eYs5iQ81VW4fc=";
           };
+          # Node 26.15.1 includes the histogram fix that nixpkgs patched into 26.15.0.
+          patches = builtins.filter
+            (patch: !(builtins.isAttrs patch && (patch.outputHash or null) == "sha256-9mDytOz3MLHr/yUMmGELN6lp4PWrq5KqpfjyYejYjBQ="))
+            old.patches;
           meta = old.meta // {
             changelog = "https://nodejs.org/en/blog/release/v${attrs.version}";
           };

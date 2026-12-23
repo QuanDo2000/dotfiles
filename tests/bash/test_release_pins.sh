@@ -295,64 +295,28 @@ test_github_staging_ref_drift_blocks_main_and_never_overwrites() {
   _validate_pending_dependency_update full
 }
 
-test_routine_dependency_policy_accepts_only_narrow_pi_and_font_updates() {
-  local repo="$TEST_TMPDIR/policy" base tree pin
-  mkdir -p "$repo/packages"
-  git init -q "$repo"
-  DOTFILES_DIR="$repo"
-  cp "$REPO_DIR"/packages/{pi-agent-release,pi-agent-npm-shrinkwrap,firacode-nerd-font-release}.json "$repo/packages/"
-  git -C "$repo" add packages
-  base="$(git -C "$repo" write-tree)"
-  python3 - "$repo/packages" <<'PY'
-from pathlib import Path
-import sys, json
-root = Path(sys.argv[1])
-for p in root.glob('*.json'):
-    d = json.loads(p.read_text())
-    v = d['version']
-    prefix, patch = v.rsplit('.',1)
-    d['version'] = prefix + '.' + str(int(patch)+1)
-    if 'url' in d:
-        d['url'] = d['url'].replace(v, d['version'])
-        d['sha256'] = 'a'*64
-    elif 'packages' in d:
-        d['packages']['']['version'] = d['version']
-    else:
-        d['sourceHash'] = 'sha256-'+'A'*43+'='
-        d['npmDepsHash'] = 'sha256-'+'B'*42+'A='
-    p.write_text(json.dumps(d))
-PY
-  git -C "$repo" add packages/pi-agent-release.json packages/pi-agent-npm-shrinkwrap.json 2>/dev/null || return 1
-  tree="$(git -C "$repo" write-tree)"
-  _routine_dependency_candidate "$base" "$tree" ai || return 1
-  pin=packages/pi-agent-npm-shrinkwrap.json
-  jq '.packages[""].dependencies.extra="1.0.0"' "$repo/$pin" > "$repo/changed"
-  mv "$repo/changed" "$repo/$pin"
-  git -C "$repo" add "$pin"
-  if _routine_dependency_candidate "$base" "$(git -C "$repo" write-tree)" ai; then return 1; fi
-  git -C "$repo" read-tree "$base"
-  git -C "$repo" add packages/firacode-nerd-font-release.json
-  tree="$(git -C "$repo" write-tree)"
-  _routine_dependency_candidate "$base" "$tree" full || return 1
-  if _routine_dependency_candidate "$base" "$tree" ai; then return 1; fi
-}
-
-test_github_nonroutine_changes_never_stage() {
+test_github_mixed_major_update_stages_and_waits_for_ci() {
   prepare_github_main_dependency_publication || return
-  local before output status version file="$DOTFILES_DIR/packages/webcord-release.json"
+  local before output status=0 candidate file="$DOTFILES_DIR/packages/webcord-release.json"
   before="$(git -C "$DOTFILES_DIR" rev-parse HEAD)"
-  for version in 4.15.0 5.0.0 4.14.2 4.14.1-beta 4.13.9 4.14.1; do
-    printf '{"version":"%s","sourceHash":"sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA="}\n' "$version" > "$file"
-    if [[ $version == 4.14.1 ]]; then printf 'unexpected\n' > "$DOTFILES_DIR/managed"; fi
-    _dependency_update_fingerprint > "$(_dependency_update_marker full)"
-    status=0
-    output="$(_publish_dependency_update full 2>&1)" || status=$?
-    assert_equals 1 "$status"
-    assert_contains "$output" 'compatibility review'
-    [[ ! -e "$TEST_TMPDIR/stages" && ! -e "$TEST_TMPDIR/pushes" && ! -e "$TEST_TMPDIR/gh-called" ]] || return 1
-    assert_equals "$before" "$(git --git-dir="$TEST_TMPDIR/remote.git" rev-parse main)"
-    _validate_pending_dependency_update full
-  done
+  printf '{"version":"5.0.0","sourceHash":"sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA="}\n' > "$file"
+  printf '{"fixture":"updated flake lock"}\n' > "$DOTFILES_DIR/flake.lock"
+  _dependency_update_fingerprint > "$(_dependency_update_marker full)"
+
+  output="$(CI_CASE=failure _publish_dependency_update full 2>&1)" || status=$?
+  assert_equals 1 "$status"
+  assert_contains "$output" 'Cross-platform CI not verified'
+  candidate="$(git -C "$DOTFILES_DIR" for-each-ref --format='%(objectname)' refs/dotfile/ci/)"
+  [[ -n "$candidate" ]] || return 1
+  assert_equals "$candidate:refs/heads/deliver/deps-$candidate" "$(<"$TEST_TMPDIR/stages")"
+  assert_equals "$before" "$(git --git-dir="$TEST_TMPDIR/remote.git" rev-parse main)"
+  [[ ! -e "$TEST_TMPDIR/pushes" ]] || return 1
+  _validate_pending_dependency_update full
+
+  output="$(_publish_dependency_update full 2>&1)" || { printf '%s\n' "$output" >&2; return 1; }
+  assert_equals "$candidate" "$(git --git-dir="$TEST_TMPDIR/remote.git" rev-parse main)"
+  assert_equals '5.0.0' "$(jq -r .version "$file")"
+  assert_equals 'updated flake lock' "$(jq -r .fixture "$DOTFILES_DIR/flake.lock")"
 }
 
 test_github_main_dependency_publication_pushes_signed_commit_after_ci() {

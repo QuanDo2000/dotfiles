@@ -803,61 +803,6 @@ function _require_published_dependency_pins {
 }
 
 # Only the repository's Tests push workflow on this signed commit can release it.
-# Classify the immutable Git objects, not filenames reported by the working tree.
-# Unknown schemas, multiple releases and dependency graph changes need review.
-_routine_dependency_candidate() {
-  python3 - "$DOTFILES_DIR" "$1" "$2" "$3" <<'PY'
-import json, re, subprocess, sys
-repo, base, tree, scope = sys.argv[1:]
-def git(*args):
-    return subprocess.check_output(['git', '-C', repo, *args])
-def unique(pairs):
-    if len(dict(pairs)) != len(pairs): raise ValueError('duplicate field')
-    return dict(pairs)
-def load(rev, path):
-    return json.loads(git('show', rev + ':' + path), object_pairs_hook=unique)
-def require(ok):
-    if not ok: raise ValueError('non-routine change')
-def routine():
-    raw = git('diff-tree', '--no-commit-id', '-r', '--raw', '--no-renames', '-z', base, tree).split(b'\0')
-    require(raw.pop() == b'' and len(raw) in (2, 4))
-    require(all(r.startswith(b':100644 100644 ') and r.endswith(b' M') for r in raw[::2]))
-    paths = {p.decode() for p in raw[1::2]}
-    pi = 'packages/pi-agent-release.json'
-    lock = 'packages/pi-agent-npm-shrinkwrap.json'
-    web = 'packages/webcord-release.json'
-    font = 'packages/firacode-nerd-font-release.json'
-    require(scope in ('ai', 'full'))
-    if paths == {pi, lock}: path = pi
-    elif scope == 'full' and paths in ({web}, {font}): path = next(iter(paths))
-    else: raise ValueError('unexpected pin set')
-    old, new = (load(rev, path) for rev in (base, tree))
-    v, w = old['version'], new['version']
-    require(re.fullmatch(r'[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', v))
-    prefix, patch = v.rsplit('.', 1)
-    require(w == prefix + '.' + str(int(patch) + 1))
-    if path == font:
-        require(set(old) == set(new) == {'version','url','sha256'})
-        for item in (old, new):
-            require(item['url'] == 'https://github.com/ryanoasis/nerd-fonts/releases/download/v' + item['version'] + '/FiraCode.zip')
-            require(re.fullmatch('[0-9a-f]{64}', item['sha256']))
-        require(old['sha256'] != new['sha256'])
-        return
-    hashes = {'sourceHash','npmDepsHash'} if path == pi else {'sourceHash'}
-    require(set(old) == set(new) == hashes | {'version'})
-    for key in hashes:
-        require(old[key] != new[key] and all(re.fullmatch(r'sha256-[A-Za-z0-9+/]{43}=', d[key]) for d in (old,new)))
-    if path == pi:
-        a,b = (load(rev,lock) for rev in (base,tree))
-        require(a['name'] == '@earendil-works/pi-coding-agent' and a['lockfileVersion'] == 3)
-        require(a['version'] == a['packages']['']['version'] == v)
-        a['version'] = a['packages']['']['version'] = w
-        require(a == b)
-try: routine()
-except (ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError): sys.exit(1)
-PY
-}
-
 _stage_dependency_candidate() {
   local remote="$1" head="$2" ref="refs/heads/deliver/deps-$2" tip
   tip="$(timeout 60s git -C "$DOTFILES_DIR" ls-remote --refs "$remote" "$ref")" || return 1
@@ -951,8 +896,6 @@ _publish_github_dependency_update() (
       && [[ -n "$head" && "$(git -C "$DOTFILES_DIR" show -s --format='%P %T' "$head")" == "$base $tree" ]] \
       || fail "GitHub main changed before publication; leaving dependency changes pending for review"
   else
-    _routine_dependency_candidate "$base" "$tree" "$scope" \
-      || fail "Dependency update requires compatibility review before staging; leaving changes pending"
     local candidate_ref="refs/dotfile/ci/$base/$tree"
     head="$(git -C "$DOTFILES_DIR" for-each-ref --format='%(objectname)' "$candidate_ref")" \
       || fail "Cannot inspect the signed CI candidate"

@@ -1,13 +1,13 @@
 {
-  "registryVersion": "2026-12-13-sleepy-rule",
-  "registrySha256": "c04e23d0b7e1cea34dc767f1c7946adecfdb830c091eacec46d1fdfbe214ea83",
+  "registryVersion": "2026-12-23-rigid-men",
+  "registrySha256": "885ee6a9c329240ec5f8276fa576198ed3acaa9edc2a108ebf2fae7a4bf95408",
   "tools": {
     "json-lsp": "4.10.0",
-    "lua-language-server": "3.19.2",
-    "markdownlint-cli2": "0.24.2",
-    "marksman": "2026-02-08",
-    "prettier": "3.10.2",
-    "stylua": "v2.6.0",
+    "lua-language-server": "3.19.4",
+    "markdownlint-cli2": "0.25.0",
+    "marksman": "2026-12-18",
+    "prettier": "3.10.3",
+    "stylua": "v2.7.0",
     "taplo": "0.10.0",
     "yaml-language-server": "2.0.0"
   }

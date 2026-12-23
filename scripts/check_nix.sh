@@ -40,7 +40,7 @@ check_deployed_role() {
   [[ "${DOTFILE_CHECK_DEPLOYED_ROLE:-}" == 1 ]] || return 0
   # shellcheck source=platform.sh
   source "$repo_dir/scripts/platform.sh"
-  local target host username platform
+  local target host username platform profile
   platform="$(detect_platform)"
   case "$platform" in
     nixos)
@@ -50,7 +50,14 @@ check_deployed_role() {
     mac) target='darwinConfigurations.mac.system.drvPath' ;;
     debian|arch|omarchy)
       username="$(nix eval --raw --file "$repo_dir/config/host.nix" username)"
-      target="homeConfigurations.\"$username@$(standalone_home_profile "$platform")\".activationPackage.drvPath" ;;
+      profile="$(standalone_home_profile "$platform")"
+      target="homeConfigurations.\"$username@$profile\".activationPackage"
+      if [[ "$profile" == arch-server ]]; then
+        # The server overlay builds a different Node/Pi closure from check_packages.
+        run nix build "$flake#$target" --no-link
+        return
+      fi
+      target+=.drvPath ;;
     *) printf 'Unsupported update platform\n' >&2; return 1 ;;
   esac
   run nix eval --raw "$flake#$target"

@@ -8,15 +8,12 @@ checks the current machine's profile, shows the uncommitted diff, then automatic
 approves and activates validated changes. AI-only updates use the same full gate.
 Previously validated pending updates can resume under their earlier validation.
 After successful activation and local health checks, an update tracking
-`QuanDo2000/dotfiles` on GitHub `main` classifies the validated Git tree before
-publication. This gate does not change local activation. Only one stable next
-patch of WebCord, FiraCode Nerd Font or Pi (root version only in the shrinkwrap)
-with the expected manifest shape is routine. AI-only mode accepts only Pi.
-Other updates, including mixed refreshes, flake changes, new dependency graphs,
-major/minor jumps or unexpected files, stay pending for compatibility review.
+`QuanDo2000/dotfiles` on GitHub `main` advances automatically to signed staging
+and CI, including mixed refreshes, flake changes, and major or minor version
+bumps. AI-only mode still refreshes only its scoped inputs.
 
-For a routine authorized update, the updater retains the signed candidate locally
-and creates `deliver/deps-<sha>` only if absent. It checks the remote tip and
+The updater retains the signed candidate locally and creates
+`deliver/deps-<sha>` only if absent. It checks the remote tip and
 waits up to about 45 minutes for Tests (about two minutes for initial discovery).
 A timeout leaves the candidate pending; rerun the same update after review.
 The updater reuses unchanged candidates, verifies retained signatures,

@@ -1,8 +1,8 @@
 {
-  "releaseId": "782184c935072ead9c20b136772db0a7cf5d1571d6da144ea2f483a69e2bd296",
-  "npmDepsHash": "sha256-JAzjD+xS6610b6c3N+7EP4NheKUow639/Kmv+SkK+7U=",
+  "releaseId": "c831b445f057b2249459fc475598b02ebcf3a6565cd864961ca799343880e867",
+  "npmDepsHash": "sha256-XPgVB13JpDKzxjYlKFg+0n7HhgJVC7j+S3Z9+Z1btOA=",
   "node": {
-    "version": "26.14.0",
+    "version": "26.15.0",
     "abi": "147"
   }
 }
