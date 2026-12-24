@@ -26,7 +26,7 @@ assert workflow["permissions"] == {"contents": "read"}
 assert workflow["env"]["CI_PUSH_BEFORE"] == "${{ github.event.before }}"
 assert workflow["concurrency"]["cancel-in-progress"] is True
 jobs = workflow["jobs"]
-platforms = {"bash-linux", "bash-macos", "powershell", "nix"}
+platforms = {"bash-linux", "powershell", "nix"}
 assert set(jobs) == platforms | {"platform-plan", "windows-quick-start", "required-ci"}
 assert "needs" not in jobs["platform-plan"] and "if" not in jobs["platform-plan"]
 assert jobs["bash-linux"]["needs"] == "platform-plan"
@@ -34,7 +34,7 @@ assert jobs["bash-linux"]["if"] == "${{ github.event_name == 'schedule' || needs
 gate = jobs["required-ci"]
 assert gate["name"] == "Required CI" and gate["if"] == "${{ always() }}"
 assert set(gate["needs"]) == platforms | {"platform-plan", "windows-quick-start"}
-assert jobs["bash-macos"]["runs-on"] == "macos-26"
+assert {job["runs-on"] for job in jobs.values()} == {"ubuntu-latest", "windows-latest"}
 assert jobs["powershell"]["runs-on"] == "windows-latest"
 quick_start = jobs["windows-quick-start"]
 assert quick_start["runs-on"] == "windows-latest" and "if" not in quick_start
@@ -48,7 +48,7 @@ agent_checks = next(step for step in plan_job["steps"] if step.get("name") == "T
 assert "if" not in agent_checks and "continue-on-error" not in agent_checks
 assert agent_checks["shell"] == "bash"
 assert {"python3 -B ./tests/ai/agent-ci.py", "node ./tests/ai/agent-ci-pi.mjs"} <= set(agent_checks["run"].splitlines())
-for job, output in (("bash-macos", "run_macos"), ("powershell", "run_windows"), ("nix", "run_nix")):
+for job, output in (("powershell", "run_windows"), ("nix", "run_nix")):
     assert jobs[job]["needs"] == "platform-plan"
     assert jobs[job]["if"] == "${{ github.event_name == 'schedule' || needs.platform-plan.outputs." + output + " != 'false' }}"
     assert plan_job["outputs"][output] == "${{ steps.plan.outputs." + output + " }}"
@@ -62,20 +62,6 @@ assert docs_step["if"] == "${{ steps.plan.outputs.docs_only == 'true' }}"
 assert docs_step["env"]["DOCS_BASE"] == "${{ steps.plan.outputs.docs_base }}"
 assert 'git diff --check "$DOCS_BASE" HEAD --' in docs_step["run"]
 assert 'python3 scripts/check_docs.py' in docs_step["run"]
-assert plan_job["outputs"]["run_pins"] == "${{ steps.pins.outputs.run }}"
-pins_step = next(step for step in plan_job["steps"] if step.get("id") == "pins")
-assert pins_step["env"] == plan_step["env"]
-assert pins_step["run"] == 'bash ./scripts/ci-native-builds.sh macos-pins >> "$GITHUB_OUTPUT"'
-# Only scheduled runs can upload, and they must realize Rex before any upload hook.
-mac_steps = jobs["bash-macos"]["steps"]
-rex_step = next(i for i, step in enumerate(mac_steps) if step.get("name") == "Verify Rex package before enabling cache uploads")
-cache_step = next(i for i, step in enumerate(mac_steps) if step.get("uses", "").startswith("cachix/cachix-action@"))
-assert rex_step < cache_step
-assert mac_steps[rex_step]["if"] == "${{ github.event_name == 'schedule' }}"
-assert mac_steps[rex_step]["run"] == "nix build .#rex --no-link --print-build-logs"
-assert mac_steps[cache_step]["with"]["useDaemon"] is True
-mac_checks = next(step for step in mac_steps if step.get("name") == "Run macOS checks in parallel")
-assert mac_checks["env"]["RUN_MAC_PINS"] == "${{ needs.platform-plan.outputs.run_pins }}"
 nix_steps = jobs["nix"]["steps"]
 linux_plan = next(step for step in nix_steps if step.get("id") == "packages")
 assert linux_plan["env"] == plan_step["env"]
@@ -117,7 +103,7 @@ assert win_neovim["run"] == 'bash ./scripts/ci-native-builds.sh windows-neovim >
 for step_name in ("Install Neovim", "Neovim integration"):
     step = next(step for step in jobs["powershell"]["steps"] if step.get("name") == step_name)
     assert step["if"] == "${{ steps.neovim.outputs.run != 'false' }}"
-for name, platform in (("bash-macos", "macos"), ("powershell", "windows"), ("bash-linux", "neovim")):
+for name, platform in (("powershell", "windows"), ("bash-linux", "neovim")):
     plan = next(step for step in jobs[name]["steps"] if step.get("id") == "native")
     assert plan["env"]["CI_BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
     assert plan["run"] == f'bash ./scripts/ci-native-builds.sh {platform} >> "$GITHUB_OUTPUT"'
@@ -127,7 +113,7 @@ for name, job in jobs.items():
     assert job.get("permissions", workflow["permissions"]) == expected_permissions, name
     cache_steps = [step for step in job.get("steps", [])
                    if step.get("uses", "").startswith("cachix/cachix-action@")]
-    if name in ("bash-linux", "bash-macos", "nix"):
+    if name in ("bash-linux", "nix"):
         assert len(cache_steps) == 1, f"{name}: expected one shared Nix cache setup"
     for step in job.get("steps", []):
         if step.get("uses", "").startswith("cachix/cachix-action@"):
@@ -141,11 +127,9 @@ PY
 test_native_checks_skip_only_when_inputs_match_the_base() (
   local plan="$REPO_DIR/scripts/ci-native-builds.sh" base platform
   export GITHUB_REF=refs/heads/deliver/fixture
-  local full_plan=$'run_macos=true\nrun_windows=true\nrun_nix=true\ndocs_only=false'
-  local skip_macos=$'run_macos=false\nrun_windows=true\nrun_nix=true\ndocs_only=false'
-  local linux_only=$'run_macos=false\nrun_windows=false\nrun_nix=true\ndocs_only=false' docs_only
-  local windows_only=$'run_macos=false\nrun_windows=true\nrun_nix=false\ndocs_only=false'
-  local mac_only=$'run_macos=true\nrun_windows=false\nrun_nix=true\ndocs_only=false'
+  local full_plan=$'run_windows=true\nrun_nix=true\ndocs_only=false'
+  local without_windows=$'run_windows=false\nrun_nix=true\ndocs_only=false' docs_only
+  local windows_only=$'run_windows=true\nrun_nix=false\ndocs_only=false'
   cd "$TEST_TMPDIR" || return
   git init -q --bare remote
   git init -q candidate
@@ -168,14 +152,15 @@ test_native_checks_skip_only_when_inputs_match_the_base() (
   git commit -qm docs
   local docs_base
   docs_base=$(git rev-parse HEAD)
-  docs_only="docs_base=$base"$'\nrun_macos=false\nrun_windows=false\nrun_nix=false\ndocs_only=true'
+  docs_only="docs_base=$base"$'\nrun_windows=false\nrun_nix=false\ndocs_only=true'
   assert_equals "$docs_only" "$(GITHUB_EVENT_NAME=push bash "$plan" platform-jobs)"
   assert_equals "$docs_only" "$(GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main CI_PUSH_BEFORE="$base" bash "$plan" platform-jobs)"
   assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main CI_PUSH_BEFORE=missing bash "$plan" platform-jobs)"
   assert_equals "$docs_only" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$base" bash "$plan" platform-jobs)"
   assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=schedule CI_BASE_SHA="$base" bash "$plan" platform-jobs)"
   assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA=missing bash "$plan" platform-jobs)"
-  for platform in macos macos-pins windows windows-neovim neovim linux-packages; do
+  assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=push GITHUB_REF="refs/heads/deliver/deps-$docs_base" bash "$plan" platform-jobs)"
+  for platform in windows windows-neovim neovim linux-packages; do
     assert_equals run=false "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$base" bash "$plan" "$platform")"
     assert_equals run=false "$(GITHUB_EVENT_NAME=push bash "$plan" "$platform")"
     assert_equals run=true "$(GITHUB_EVENT_NAME=schedule CI_BASE_SHA="$base" bash "$plan" "$platform")"
@@ -201,11 +186,10 @@ test_native_checks_skip_only_when_inputs_match_the_base() (
   printf 'Windows docs\n' >> README.md
   git add dotfile.ps1 config/windows tests/powershell README.md
   git commit -qm windows-installer
-  assert_equals "$skip_macos" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$before_windows" bash "$plan" platform-jobs)"
+  assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$before_windows" bash "$plan" platform-jobs)"
   assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=push bash "$plan" platform-jobs)"
   assert_equals run=true "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$base" bash "$plan" windows)"
   assert_equals run=true "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$base" bash "$plan" windows-neovim)"
-  assert_equals run=false "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$base" bash "$plan" macos)"
   assert_equals run=false "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$base" bash "$plan" linux-packages)"
   local windows_base mac_base
   windows_base=$(git rev-parse HEAD)
@@ -220,7 +204,7 @@ test_native_checks_skip_only_when_inputs_match_the_base() (
   touch config/darwin.nix config/mac/fixture
   git add config/darwin.nix config/mac
   git commit -qm mac-only
-  assert_equals "$mac_only" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$mac_base" bash "$plan" platform-jobs)"
+  assert_equals "$without_windows" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$mac_base" bash "$plan" platform-jobs)"
   assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$windows_base" bash "$plan" platform-jobs)"
   windows_base=$(git rev-parse HEAD)
 
@@ -239,12 +223,12 @@ test_native_checks_skip_only_when_inputs_match_the_base() (
   touch config/{arch-server,nixos,nixos-wsl}/fixture.nix
   git add config/arch-server config/nixos config/nixos-wsl
   git commit -qm linux-server-only
-  assert_equals "$linux_only" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$before_linux" bash "$plan" platform-jobs)"
+  assert_equals "$without_windows" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$before_linux" bash "$plan" platform-jobs)"
   assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=schedule CI_BASE_SHA="$before_linux" bash "$plan" platform-jobs)"
   assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA=missing bash "$plan" platform-jobs)"
   assert_equals "$full_plan" "$(GITHUB_EVENT_NAME=push bash "$plan" platform-jobs)"
   git push -q origin "$before_linux":refs/heads/main
-  assert_equals "$linux_only" "$(GITHUB_EVENT_NAME=push bash "$plan" platform-jobs)"
+  assert_equals "$without_windows" "$(GITHUB_EVENT_NAME=push bash "$plan" platform-jobs)"
 
   git mv config/shared/config/nvim/lazy-lock.json config/nixos/lazy-lock.json
   git commit -qm 'move shared config into Linux directory'
@@ -262,7 +246,6 @@ test_native_checks_skip_only_when_inputs_match_the_base() (
   assert_equals run=true "$(GITHUB_EVENT_NAME=schedule CI_BASE_SHA="$before_package_pin" bash "$plan" neovim)"
   git commit -q --allow-empty -m 'later unrelated commit'
   assert_equals run=true "$(GITHUB_EVENT_NAME=push bash "$plan" windows)"
-  assert_equals run=true "$(GITHUB_EVENT_NAME=push bash "$plan" macos-pins)"
   assert_equals run=true "$(GITHUB_EVENT_NAME=push bash "$plan" linux-packages)"
   local pin_base
   pin_base=$(git rev-parse HEAD)
@@ -271,14 +254,12 @@ test_native_checks_skip_only_when_inputs_match_the_base() (
   git add tests/fixtures/pi-auth-store.mjs
   git commit -qm pi-runtime-fixture
   assert_equals run=true "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$pin_base" bash "$plan" linux-packages)"
-  assert_equals run=false "$(GITHUB_EVENT_NAME=push bash "$plan" macos)"
 
   local before_rex
   before_rex=$(git rev-parse HEAD)
   touch packages/rex-release.json packages/obsidian-headless-package-lock.json
   git add packages
   git commit -qm unrelated-pins
-  assert_equals run=true "$(GITHUB_EVENT_NAME=push bash "$plan" macos)"
   assert_equals run=false "$(GITHUB_EVENT_NAME=pull_request CI_BASE_SHA="$before_rex" bash "$plan" windows)"
   assert_equals run=true "$(GITHUB_EVENT_NAME=schedule CI_BASE_SHA="$before_rex" bash "$plan" windows)"
 
@@ -326,43 +307,6 @@ test_docs_checker_validates_local_targets_and_installer_instructions() {
   assert_contains "$output" 'README.md: unsafe installer instruction: sudo bash ./dotfile all'
 }
 
-test_macos_checks_build_pi_only_on_schedule_and_preserve_rex_failure() {
-  python3 - "$REPO_DIR/.github/workflows/test.yml" <<'PY'
-import os
-from pathlib import Path
-import subprocess
-import sys
-import tempfile
-import yaml
-
-steps = yaml.safe_load(Path(sys.argv[1]).read_text())["jobs"]["bash-macos"]["steps"]
-checks = next(step["run"] for step in steps if step.get("name") == "Run macOS checks in parallel")
-mock = 'nix() { printf "%s\\n" "$*" >> "$TEST_CALLS"; [[ "$*" != "$FAIL_NIX_CALL" ]]; }\n'
-rex = "build .#rex --no-link --print-build-logs"
-pi = "build .#pi-extensions --no-link --print-build-logs"
-with tempfile.TemporaryDirectory() as tmp:
-    calls = Path(tmp) / "calls"
-    for event, run_rex, fail in [("push", "false", rex), ("push", "true", pi),
-                                 ("pull_request", "true", rex), ("schedule", "true", pi)]:
-        calls.write_text("")
-        result = subprocess.run(
-            ["bash", "-e", "-o", "pipefail", "-c", mock + checks],
-            env={**os.environ, "GITHUB_EVENT_NAME": event, "RUN_MAC_REX": run_rex,
-                 "FAIL_NIX_CALL": fail, "TEST_CALLS": str(calls)},
-            capture_output=True, text=True, timeout=10,
-        )
-        expected = int(event in ("pull_request", "schedule"))
-        assert result.returncode == expected, (event, result.stdout, result.stderr)
-        commands = calls.read_text().splitlines()
-        assert commands.count("shell .#ci-portability-tools -c bash ./scripts/check_macos_portability.sh") == 1
-        runs_rex = run_rex == "true" and event != "schedule"
-        runs_pi = event == "schedule"
-        assert commands.count(rex) == int(runs_rex), (event, commands)
-        assert commands.count(pi) == int(runs_pi), (event, commands)
-        assert len(commands) == 1 + int(runs_pi) + int(runs_rex), (event, commands)
-PY
-}
-
 test_required_ci_rejects_missing_or_failed_applicable_jobs() {
   python3 - "$REPO_DIR/.github/workflows/test.yml" <<'PY'
 import json
@@ -400,26 +344,17 @@ for job in gate["needs"]:
     check(1)
     results[job] = {"result": "success"}
 
-results["bash-macos"]["result"] = "skipped"
+results["powershell"]["result"] = "skipped"
 check(1)  # No explicit classifier output permitting the skip.
-results["platform-plan"]["outputs"] = {"run_macos": "false"}
+results["platform-plan"]["outputs"] = {"run_windows": "false"}
 check(0)
 check(0, "pull_request")
 check(1, "schedule")
-results["powershell"]["result"] = "skipped"
-check(1)  # An explicit macOS skip does not authorize skipping Windows.
-results["platform-plan"]["outputs"]["run_windows"] = "false"
-check(0)
-check(1, "schedule")
 for job in ("bash-linux", "nix"):
     results[job]["result"] = "skipped"
-    check(1)  # Linux Bash and Nix are still required.
+    check(1)  # A Windows skip does not authorize skipping Linux Bash or Nix.
     results[job]["result"] = "success"
-results["platform-plan"]["outputs"] = {"run_windows": "false"}
-results["bash-macos"]["result"] = "success"
-check(0)  # Mac-only change.
-results["platform-plan"]["outputs"] = {"run_macos": "false", "run_nix": "false"}
-results["bash-macos"]["result"] = "skipped"
+results["platform-plan"]["outputs"] = {"run_nix": "false"}
 results["powershell"]["result"] = "success"
 results["nix"]["result"] = "skipped"
 check(0)  # Windows-only change; Linux Bash is still required.

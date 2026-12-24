@@ -233,11 +233,13 @@ case "$4" in
       head_branch:("deliver/deps-"+$sha),event:"push",path:".github/workflows/test.yml",
       repository:{full_name:"QuanDo2000/dotfiles"},status:"completed",conclusion:"success"}]}' ;;
   "$api/runs/42/attempts/1/jobs?per_page=100")
-    jq -n --arg sha "$sha" --arg mode "$mode" '{total_count:7,jobs:[
-      ["platform-plan","bash-linux","bash-macos","windows-quick-start","powershell","nix","Required CI"][] |
+    jq -n --arg sha "$sha" --arg mode "$mode" '{jobs:[
+      (["platform-plan","bash-linux","windows-quick-start","powershell","nix","Required CI"] +
+        (if $mode=="legacy" then ["bash-macos"] else [] end))[] |
       {name:.,run_id:42,run_attempt:1,head_sha:$sha,status:"completed",conclusion:"success"} |
       if .name!="powershell" then . elif $mode=="missing" then empty elif $mode=="pending" then .status="queued"
-      elif $mode=="failure" or $mode=="skipped" then .conclusion=$mode elif $mode=="mixed" then .run_attempt=2 else . end]}' ;;
+      elif $mode=="failure" or $mode=="skipped" or $mode=="cancelled" then .conclusion=$mode
+      elif $mode=="mixed" then .run_attempt=2 else . end]} | .total_count=(.jobs|length)' ;;
   "$api/runs/42")
     if [[ $mode == drift ]]; then
       git --git-dir="$PUBLICATION_FIXTURE/remote.git" update-ref "refs/heads/deliver/deps-$sha" refs/heads/main
@@ -255,7 +257,7 @@ test_github_dependency_ci_holds_and_resumes_exact_signed_head() {
   local before candidate='' current output status mode
   before="$(git -C "$DOTFILES_DIR" rev-parse HEAD)"
   command git -C "$DOTFILES_DIR" config --unset gpg.ssh.allowedSignersFile
-  for mode in unavailable absent wrong missing pending failure skipped mixed rerun; do
+  for mode in unavailable absent wrong missing pending failure skipped cancelled mixed rerun legacy; do
     if [[ -n "$candidate" ]]; then
       command git -C "$DOTFILES_DIR" config user.signingkey "$TEST_TMPDIR/test-signing.pub"
     fi
@@ -295,7 +297,7 @@ test_github_staging_ref_drift_blocks_main_and_never_overwrites() {
   _validate_pending_dependency_update full
 }
 
-test_github_mixed_major_update_stages_and_waits_for_ci() {
+test_github_shared_flake_update_waits_for_ci_without_macos() {
   prepare_github_main_dependency_publication || return
   local before output status=0 candidate file="$DOTFILES_DIR/packages/webcord-release.json"
   before="$(git -C "$DOTFILES_DIR" rev-parse HEAD)"

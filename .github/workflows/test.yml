@@ -24,10 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      run_macos: ${{ steps.plan.outputs.run_macos }}
       run_windows: ${{ steps.plan.outputs.run_windows }}
       run_nix: ${{ steps.plan.outputs.run_nix }}
-      run_pins: ${{ steps.pins.outputs.run }}
       docs_only: ${{ steps.plan.outputs.docs_only }}
       docs_checked: ${{ steps.docs.outcome }}
     steps:
@@ -43,7 +41,7 @@ jobs:
         run: |
           python3 -B ./tests/ai/agent-ci.py
           node ./tests/ai/agent-ci-pi.mjs
-      - name: Decide whether macOS and Windows are required
+      - name: Decide whether Windows and Nix jobs are required
         id: plan
         shell: bash
         env:
@@ -59,74 +57,6 @@ jobs:
           [[ "$DOCS_BASE" =~ ^[0-9a-f]{40}$ ]]
           git diff --check "$DOCS_BASE" HEAD --
           python3 scripts/check_docs.py
-      - name: Check macOS release-pin test inputs
-        id: pins
-        if: ${{ steps.plan.outputs.run_macos != 'false' }}
-        shell: bash
-        env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: bash ./scripts/ci-native-builds.sh macos-pins >> "$GITHUB_OUTPUT"
-
-  # Give Nix jobs a bounded cold-build budget on hosted runners.
-  bash-macos:
-    needs: platform-plan
-    if: ${{ github.event_name == 'schedule' || needs.platform-plan.outputs.run_macos != 'false' }}
-    runs-on: macos-26
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2 # Includes the base parent of the PR merge commit.
-
-      - name: Check macOS Rex build inputs
-        id: native
-        shell: bash
-        env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: bash ./scripts/ci-native-builds.sh macos >> "$GITHUB_OUTPUT"
-
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
-
-      # On cache-writing runs, verify the proprietary bundle before installing
-      # Cachix's upload hook. PR/push runs are read-only and verify Rex in parallel.
-      - name: Verify Rex package before enabling cache uploads
-        if: ${{ github.event_name == 'schedule' }}
-        run: nix build .#rex --no-link --print-build-logs
-
-      - uses: cachix/cachix-action@5f2d7c5294214f71b873db4b969586b980625e71 # v17
-        with:
-          name: ${{ vars.CACHIX_CACHE_NAME }}
-          authToken: ${{ github.event_name == 'schedule' && secrets.CACHIX_AUTH_TOKEN || '' }}
-          skipPush: ${{ github.event_name != 'schedule' }}
-          useDaemon: true
-
-      - name: Run macOS checks in parallel
-        shell: bash
-        env:
-          RUN_MAC_REX: ${{ steps.native.outputs.run }}
-          RUN_MAC_PINS: ${{ needs.platform-plan.outputs.run_pins }}
-        run: |
-          (TIMEFORMAT="::notice::macOS portability including environment: %3R seconds"; time nix shell .#ci-portability-tools -c bash ./scripts/check_macos_portability.sh) &
-          tests_pid=$!
-          # Repeat the Pi extension build on scheduled macOS runs to retain
-          # native coverage and warm the binary cache.
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            (TIMEFORMAT="::notice::macOS Pi extension build: %3R seconds"; time nix build .#pi-extensions --no-link --print-build-logs) &
-            packages_pid=$!
-          elif [[ "${RUN_MAC_REX:-}" != false ]]; then
-            (TIMEFORMAT="::notice::Rex package verification: %3R seconds"; time nix build .#rex --no-link --print-build-logs) &
-            rex_pid=$!
-          fi
-
-          status=0
-          if [[ -n "${rex_pid:-}" ]]; then
-            wait "$rex_pid" || { echo "::error::Rex package verification failed"; status=1; }
-          fi
-          wait "$tests_pid" || { echo "::error::macOS portability tests failed"; status=1; }
-          if [[ -n "${packages_pid:-}" ]]; then
-            wait "$packages_pid" || { echo "::error::macOS package builds failed"; status=1; }
-          fi
-          exit "$status"
 
   # Also run on Markdown-only changes without starting the full Windows suite.
   windows-quick-start:
@@ -326,7 +256,7 @@ jobs:
   required-ci:
     # Keep this name stable: main's required status check uses it.
     name: Required CI
-    needs: [platform-plan, bash-linux, bash-macos, windows-quick-start, powershell, nix]
+    needs: [platform-plan, bash-linux, windows-quick-start, powershell, nix]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -346,7 +276,7 @@ jobs:
           failed = False
           if os.environ["GITHUB_EVENT_NAME"] in ("push", "pull_request") and plan.get("result") == "success":
               outputs = plan.get("outputs", {})
-              for job, output in (("bash-macos", "run_macos"), ("powershell", "run_windows"), ("nix", "run_nix")):
+              for job, output in (("powershell", "run_windows"), ("nix", "run_nix")):
                   if outputs.get(output) == "false":
                       skips.add(job)
               if outputs.get("docs_only") == "true":
@@ -354,7 +284,7 @@ jobs:
                   if outputs.get("docs_checked") != "success":
                       print("Expected documentation validation to pass before skipping platform jobs")
                       failed = True
-          for job in ("platform-plan", "bash-linux", "bash-macos", "windows-quick-start", "powershell", "nix"):
+          for job in ("platform-plan", "bash-linux", "windows-quick-start", "powershell", "nix"):
               expected = "skipped" if job in skips else "success"
               actual = jobs.get(job, {}).get("result")
               print(f"{job}: {actual} (expected {expected})")
