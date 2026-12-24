@@ -1,6 +1,6 @@
 {
-  "registryVersion": "2026-12-23-rigid-men",
-  "registrySha256": "885ee6a9c329240ec5f8276fa576198ed3acaa9edc2a108ebf2fae7a4bf95408",
+  "registryVersion": "2026-12-24-rear-trial",
+  "registrySha256": "e36fc7721941edddc8266a96f56661b64dd5b7878b7584f205e7000f918dba55",
   "tools": {
     "json-lsp": "4.10.0",
     "lua-language-server": "3.19.4",
