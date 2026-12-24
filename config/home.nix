@@ -745,37 +745,41 @@ in
     '');
 
   home.activation.seedPiConfigs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    for spec in settings.json keybindings.json web-search.json:../web-search.json mcp.json; do
-      name="''${spec%%:*}"
-      relative="''${spec#*:}"
-      if [ "$relative" = "$spec" ]; then
-        relative="$name"
-      fi
-      target="$HOME/.pi/agent/$relative"
-      source="${./shared/ai/pi}/$name"
-      repo_seed="''${DOTFILES_DIR:-$HOME/dotfiles}/config/shared/ai/pi/$name"
-      apply_seed=
-      base="$HOME/.local/state/dotfiles/pi/$name"
-
-      mkdir -p "$(dirname "$target")"
-      seed_args=()
-      if [ "$name" = settings.json ]; then
-        if [ -L "$target" ]; then rm -f "$target"; fi
-        seed_args=(--extension-release "${../packages/pi-extensions-release.json}")
-      fi
-      if [ "$name" = settings.json ] || { [ -f "$target" ] && [ ! -L "$target" ]; }; then
-        if [ -f "$target" ] && [ -w "$repo_seed" ]; then
-          apply_seed="$repo_seed"
+    if [[ -v DRY_RUN ]]; then
+      echo "Would seed Pi configs"
+    else
+      for spec in settings.json keybindings.json web-search.json:../web-search.json mcp.json; do
+        name="''${spec%%:*}"
+        relative="''${spec#*:}"
+        if [ "$relative" = "$spec" ]; then
+          relative="$name"
         fi
-        "${pkgs.python3}/bin/python3" "${../scripts/seed_merge}/pi.py" "$target" "$source" "$apply_seed" "$base" "''${seed_args[@]}" || echo "Warning: failed to sync Pi $name seed" >&2
-      else
-        rm -f "$target"
-        cp "$source" "$target"
-        mkdir -p "$(dirname "$base")"
-        cp "$source" "$base"
-      fi
-      chmod u+w "$target"
-    done
+        target="$HOME/.pi/agent/$relative"
+        source="${./shared/ai/pi}/$name"
+        repo_seed="''${DOTFILES_DIR:-$HOME/dotfiles}/config/shared/ai/pi/$name"
+        apply_seed=
+        base="$HOME/.local/state/dotfiles/pi/$name"
+
+        mkdir -p "$(dirname "$target")"
+        seed_args=()
+        if [ "$name" = settings.json ]; then
+          if [ -L "$target" ]; then rm -f "$target"; fi
+          seed_args=(--extension-release "${../packages/pi-extensions-release.json}")
+        fi
+        if [ "$name" = settings.json ] || { [ -f "$target" ] && [ ! -L "$target" ]; }; then
+          if [ -f "$target" ] && [ -w "$repo_seed" ]; then
+            apply_seed="$repo_seed"
+          fi
+          "${pkgs.python3}/bin/python3" "${../scripts/seed_merge}/pi.py" "$target" "$source" "$apply_seed" "$base" "''${seed_args[@]}" || echo "Warning: failed to sync Pi $name seed" >&2
+        else
+          rm -f "$target"
+          cp "$source" "$target"
+          mkdir -p "$(dirname "$base")"
+          cp "$source" "$base"
+        fi
+        chmod u+w "$target"
+      done
+    fi
   '';
 
   # These links are force-enabled for the initial takeover. Save the existing

@@ -217,6 +217,24 @@ test_evaluated_profile_configures_runtime_files_and_activations() {
   done
 }
 
+test_pi_seed_dry_run_preserves_home() {
+  local activation output target="$HOME/.pi/agent/settings.json"
+  local original="$TEST_TMPDIR/pi-settings.json"
+  activation=$(_profile_activation linux seedPiConfigs) || return
+  mkdir -p "$(dirname "$target")"
+  printf '{"existing":true}\n' > "$original"
+  ln -s "$original" "$target"
+
+  output=$(env DRY_RUN=1 DOTFILES_DIR="$TEST_TMPDIR/unused-repo" bash -ec \
+    "$activation"$'\necho "Activation continued"') || return
+  assert_contains "$output" 'Would seed Pi configs'
+  assert_contains "$output" 'Activation continued'
+  assert_symlink "$target" "$original"
+  assert_equals '{"existing":true}' "$(<"$original")"
+  assert_equals "$target" "$(find "$HOME/.pi" \( -type f -o -type l \) -print)"
+  assert_exit_code 0 test ! -e "$HOME/.local/state/dotfiles/pi"
+}
+
 test_profiles_sync_only_declared_instructions_and_skills() {
   local profile files name target root skill expected_skills
   expected_skills=$(
