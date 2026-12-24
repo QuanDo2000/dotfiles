@@ -18,10 +18,13 @@ waits up to about 45 minutes for Tests (about two minutes for initial discovery)
 A timeout leaves the candidate pending; rerun the same update after review.
 The updater reuses unchanged candidates, verifies retained signatures,
 and requires a single successful push run of `test.yml` on that branch and SHA.
-All seven jobs, including PowerShell, macOS, Linux, Nix and Required CI, must
-pass on the same attempt. Missing, skipped, failed or ambiguous evidence leaves
-edits pending. This intentionally treats managed pin sets as shared; if the
-workflow changes, review the expected jobs rather than bypassing the gate.
+All six jobs (platform plan, Linux Bash, Windows quick start, PowerShell, Nix
+and Required CI) must pass on the same attempt. Missing, skipped, failed or
+ambiguous evidence leaves edits pending. Linux can publish shared pin updates
+without a Mac. The Nix job still evaluates the Darwin configuration, but
+GitHub Actions does not build or run tests on macOS. Previously staged
+candidates keep their original workflow; stage a fresh candidate from `main`
+after a workflow change.
 Use authenticated Git and `gh` with Actions read access. Configure signing and
 trusted verification (managed SSH Ed25519 public keys work without a separate
 allowed-signers list). After verification the updater pushes a leased signed
@@ -56,6 +59,16 @@ version, archive URL, and checksum; Unix still uses Nixpkgs for the font.
 Linux [WebCord](../packages/webcord-release.json) and
 [Anki Zoom](../packages/anki-zoom-release.json) have their own release manifests.
 Windows Anki still manages its own add-on updates.
+
+## Optional native macOS checks
+
+On Apple Silicon, run these locally when you want native validation. Neither
+command activates a configuration or is required for publication:
+
+```bash
+nix build --no-link .#darwinConfigurations.mac.system .#rex .#pi-extensions
+nix develop -c nix shell .#ci-portability-tools -c bash ./scripts/check_macos_portability.sh
+```
 
 ## Update logs and timeouts
 

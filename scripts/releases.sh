@@ -843,7 +843,7 @@ _dependency_ci_passed() {
   ' <<< "$run")" && [[ "$key" =~ ^[1-9][0-9]*/attempts/[1-9][0-9]*$ ]] || return 1
   jobs="$(timeout 45s gh api --hostname github.com "$api/runs/$key/jobs?per_page=100")" || return 1
   jq -e --arg sha "$head" --arg key "$key" '
-    ["platform-plan", "bash-linux", "bash-macos", "windows-quick-start", "powershell", "nix", "Required CI"] as $required |
+    ["platform-plan", "bash-linux", "windows-quick-start", "powershell", "nix", "Required CI"] as $required |
     .total_count == ($required|length) and ([.jobs[].name]|sort) == ($required|sort) and
     all(.jobs[]; .head_sha == $sha and "\(.run_id)/attempts/\(.run_attempt)" == $key and
       .status == "completed" and .conclusion == "success")
